@@ -103,7 +103,7 @@ measured.
 |---|---|---|---|---|---|---|
 | 0.40.0 | 22 Nov | 29 | 1 | 1 | 11.2 min | J24 failed: 409s in the console (fixed by #251) |
 | 0.40.1 | 24 Nov | 30 | 0 | 1 | 7.5 min | |
-| 0.41.1 | 26 Nov | 31 | 0 | 1 | 7.1 min | J20 skipped (Org is parked) |
+| 0.41.1 | 26 Nov | 31 | 0 | 1 | 7.1 min | new: J28 (Home intro), J20 skipped (Org is parked) |
 | 0.41.3 | 27 Nov | 33 | 0 | 1 | 3.8 min | new: J29 (KeelBot chat), J20 skipped |
 
 Pages on 0.41.3: 25 pages, 0.59–1.27 s each, at both widths.
