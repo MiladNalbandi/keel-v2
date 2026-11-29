@@ -241,22 +241,74 @@ def test_its_read_query_says_which_tool_asked_so_keels_audit_records_it(no_proje
     assert s.audit[-1] == {"X-Keel-Via": "mcp", "X-Keel-Client": "Claude Code", "X-Keel-Tool": "keel_db_query"}
 
 
-def test_its_acting_tool_waits_for_the_persons_inbox_answer(no_project):
-    s = DbApi()
-    api = mcp_server.KeelApi("http://keel.test", transport=httpx.MockTransport(s))
-    out = db_mcp.db_change(api, "update scores set value = 0", "shop", sleep=lambda _s: None)
-    assert out == "2 row(s) changed in local."
-    asked = next(b for p, b in s.posts if p.endswith("/plugins/ask"))
-    assert asked == {"title": "Claude Code: change 2 row(s) in local?", "command": "update scores set value = 0"}
-    assert [b.get("confirm") for p, b in s.posts if p.endswith("/db/query")] == [None, True]
-    no = DbApi(answer="deny")
-    api = mcp_server.KeelApi("http://keel.test", transport=httpx.MockTransport(no))
-    assert db_mcp.db_change(api, "update scores set value = 0", "shop", sleep=lambda _s: None) == \
-        "The person said no in keel's Inbox: not now"
-    assert [b.get("confirm") for p, b in no.posts if p.endswith("/db/query")] == [None]     # never run for real
+class DbPartApi(DbApi):
+    """DbApi with keel's Inbox (inbox_fake.FakeInbox); a connection that is not there is the api's 400."""
+
+    def __init__(self):
+        super().__init__()
+        self.box = _inbox_mod().FakeInbox()
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        got = self.box.handle(req)
+        if got is not None:
+            return got
+        body = json.loads(req.content) if req.content else {}
+        if req.url.path == "/api/projects/shop/db/query" and body.get("connection") == "nope":
+            return httpx.Response(400, json={"error": "No database connection called nope"})
+        return super().__call__(req)
+
+
+@pytest.mark.parametrize("yes", [False, True])
+def test_its_acting_tool_asks_in_keels_inbox_once_and_a_token_alone_does_nothing(no_project, monkeypatch, yes):
+    # #227 (docs/plans/mcp-fewer-oks.md 3.3): one card (the act() card, no inner ask), a token at once, also under --yes
+    monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
+    box = _inbox_mod()
+    s = DbPartApi()
+    srv = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=httpx.MockTransport(s)), yes=yes)
+    first = asyncio.run(box.call(srv, "keel_db_change", {"sql": "update scores set value = 0"}))
+    assert "keel put the question in its Inbox (p_000000000001)" in first and s.box.new_cards() == 1
+    card = s.box.cards["p_000000000001"]
+    # the card shows what the inner ask showed: the rows it changes and the SQL (from the dry run, never committed)
+    assert card["what"] == "change 2 row(s) in local" and card["command"] == "update scores set value = 0"
+    assert [b.get("confirm") for p, b in s.posts if p.endswith("/db/query")] == [None]
+    token = box.token_of(first)
+    assert "has not approved" in asyncio.run(box.call(srv, "keel_db_change", {"sql": "update scores set value = 0", "confirm": token}))
+    assert [b.get("confirm") for p, b in s.posts if p.endswith("/db/query")] == [None, None]
+    s.box.asks["p_000000000001"] = {"decision": "allow", "why": ""}
+    done = asyncio.run(box.call(srv, "keel_db_change", {"sql": "update scores set value = 0", "confirm": token}))
+    assert done == "2 row(s) changed in local."
+    assert [b.get("confirm") for p, b in s.posts if p.endswith("/db/query")] == [None, None, None, True]
+
+
+def test_its_acting_tool_says_no_and_why_it_cannot_run(no_project, monkeypatch):
+    monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
+    box = _inbox_mod()
+    s = DbPartApi()
+    srv = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=httpx.MockTransport(s)))
+    # #222 no such connection: the reason at once, no card
+    out = asyncio.run(box.call(srv, "keel_db_change", {"sql": "delete from scores", "connection": "nope"}))
+    assert out.startswith("keel: cannot run") and "No database connection called nope" in out and s.box.new_cards() == 0
+    # #226 the person's no reads as a no
+    token = box.token_of(asyncio.run(box.call(srv, "keel_db_change", {"sql": "delete from scores"})))
+    s.box.asks["p_000000000001"] = {"decision": "deny", "why": "not on Fridays"}
+    no = asyncio.run(box.call(srv, "keel_db_change", {"sql": "delete from scores", "confirm": token}))
+    assert no.startswith("keel: not done, the person said no in keel's Inbox: not on Fridays")
+    assert not [b for p, b in s.posts if p.endswith("/db/query") and b.get("confirm")]
 
 
 def test_its_keel_mcp_tools_join_keels_own_server():
     tools = lambda write: {t.name for t in asyncio.run(mcp_server.build_server(write=write, api=object()).list_tools())}
     assert {"keel_db_schema", "keel_db_query"} <= tools(False) and "keel_db_change" not in tools(False)
     assert "keel_db_change" in tools(True)
+
+
+def _inbox_mod():
+    """engine/tests/inbox_fake.py: keel's Inbox over the api, as keel2 mcp sees it (docs/plans/mcp-fewer-oks.md part A)."""
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(mcp_server.__file__).resolve().parents[1] / "tests" / "inbox_fake.py"
+    spec = importlib.util.spec_from_file_location("inbox_fake", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod

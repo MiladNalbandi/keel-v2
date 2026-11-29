@@ -945,7 +945,7 @@ def test_an_unanswered_inbox_question_is_not_a_no():
     for why in ("", mcp_server.NO_ANSWER, approvals.TIMEOUT_WHY):
         text = mcp_server.inbox_refusal(why)
         assert "said no" not in text and "needs the person's approval" in text
-    assert mcp_server.inbox_refusal("not now") == "The person said no in keel's Inbox: not now"
+    assert mcp_server.inbox_refusal("not now") == "keel: not done, the person said no in keel's Inbox: not now"
 
 
 def test_a_form_without_a_yes_waits_in_the_inbox():

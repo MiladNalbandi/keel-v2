@@ -29,6 +29,14 @@ class PluginController(private val plugins: PluginService) {
     @GetMapping("/plugins/asks/{qid}")
     fun asked(@PathVariable qid: String): JsonNode = plugins.asked(qid)
 
+    /** #221 single use of the person's allow on an MCP card: {taken: true} once (keel2 mcp runs the call then). */
+    @PostMapping("/plugins/asks/{qid}/take")
+    fun take(@PathVariable qid: String, @RequestBody(required = false) body: PluginAskUse?): JsonNode = plugins.take(qid, body ?: PluginAskUse())
+
+    /** #221 keel2 mcp ended: its waiting MCP card closes unless another MCP server asked it too. */
+    @PostMapping("/plugins/asks/{qid}/close")
+    fun close(@PathVariable qid: String, @RequestBody(required = false) body: PluginAskUse?): JsonNode = plugins.close(qid, body ?: PluginAskUse())
+
     @PutMapping("/projects/{pid}/plugins/{name}")
     fun set(@PathVariable pid: String, @PathVariable name: String, @RequestBody body: PluginSwitch): List<Map<String, Any?>> =
         plugins.set(pid, name, body)

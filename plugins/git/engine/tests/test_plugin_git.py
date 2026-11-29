@@ -193,17 +193,147 @@ def test_its_tools_say_when_the_plugin_is_off(monkeypatch):
         git_mcp.git_status(api, "shop")
 
 
-def test_an_acting_tool_waits_for_the_persons_inbox_answer(monkeypatch):
-    monkeypatch.delenv("KEEL_PROJECT", raising=False)
-    yes = PluginApi()
-    api = mcp_server.KeelApi("http://keel.test", transport=yes)
-    assert git_mcp.git_act(api, "push", "shop", sleep=lambda _s: None) == "Pushed feat/scores (abc1234)."
-    assert next(b for p, b in yes.posts if p.endswith("/plugins/ask")) == {"title": "Claude Code: push the branch?",
-                                                                            "command": "push the branch"}
-    no = PluginApi(answer="deny")
-    api = mcp_server.KeelApi("http://keel.test", transport=no)
-    assert git_mcp.git_act(api, "push", "shop", sleep=lambda _s: None) == "The person said no in keel's Inbox: not now"
-    assert not any(p.endswith("/git/push") for p, _ in no.posts)
+# ---- #227 (docs/plans/mcp-fewer-oks.md 3.3) the part tools: out of band, a token at once, one card, even with --yes
+
+def _fake_inbox():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(mcp_server.__file__).resolve().parents[1] / "tests" / "inbox_fake.py"
+    spec = importlib.util.spec_from_file_location("inbox_fake", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.FakeInbox()
+
+
+class GitPartApi(PluginApi):
+    """PluginApi with keel's Inbox (inbox_fake.FakeInbox) and the git routes the part tools use."""
+
+    def __init__(self, branch="feat/scores", changes=True):
+        super().__init__()
+        self.box, self.branch, self.changes = _fake_inbox(), branch, changes
+
+    def handle(self, req: httpx.Request) -> httpx.Response:
+        got = self.box.handle(req)
+        if got is not None:
+            return got
+        path = req.url.path
+        if path == "/api/projects/shop/git/status":
+            return httpx.Response(200, json={"branch": self.branch, "base": "main",
+                                             "changes": [{"status": "M", "path": "a"}] if self.changes else []})
+        if req.method == "POST" and path in ("/api/projects/shop/git/commit", "/api/projects/shop/git/pr"):
+            self.posts.append((path, json.loads(req.content)))
+            return httpx.Response(200, json={"sha": "abc1234def", "subject": "x", "files": ["a"], "url": "https://gh/pr/1"})
+        return super().handle(req)
+
+    def ran(self) -> list:
+        return [p for p, _ in self.posts if "/git/" in p]
+
+
+PART_CALLS = [("keel_git_commit", {"message": "fix"}), ("keel_git_push", {}), ("keel_pr_create", {"title": "Fix"})]
+
+
+async def _call(srv, tool, args):
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    async with create_connected_server_and_client_session(srv._mcp_server) as client:
+        r = await client.call_tool(tool, {**args, "project": "shop"})
+        return r.content[0].text
+
+
+def _token(text: str) -> str:
+    import re
+
+    return re.search(r'confirm: "(ok-[^"]+)"', text).group(1)
+
+
+@pytest.mark.parametrize("yes", [False, True])
+@pytest.mark.parametrize("tool,args", PART_CALLS)
+def test_a_part_tool_returns_a_token_at_once_and_a_token_alone_does_nothing(monkeypatch, tool, args, yes):
+    monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
+    s = GitPartApi()
+    srv = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=s), yes=yes)
+    first = asyncio.run(_call(srv, tool, args))
+    # one card in keel's Inbox (not two: no inner ask any more), a token at once, nothing ran (also under --yes)
+    assert "keel put the question in its Inbox (p_000000000001)" in first and "The token alone does not do it" in first
+    assert s.box.new_cards() == 1 and not s.ran()
+    token = _token(first)
+    early = asyncio.run(_call(srv, tool, {**args, "confirm": token}))
+    assert "has not approved" in early and not s.ran()
+    # a repeat call while it waits: the same card, no second one
+    again = asyncio.run(_call(srv, tool, args))
+    assert "p_000000000001" in again and s.box.new_cards() == 1
+    s.box.asks["p_000000000001"] = {"decision": "allow", "why": ""}           # the person approves it
+    done = asyncio.run(_call(srv, tool, {**args, "confirm": token}))
+    assert len(s.ran()) == 1 and not done.startswith("keel:"), done
+    # the allow is used up: the same token again runs nothing
+    assert len(s.ran()) == 1 and "keel:" in asyncio.run(_call(srv, tool, {**args, "confirm": token}))
+    assert len(s.ran()) == 1
+
+
+def test_a_part_tools_no_reads_as_a_no(monkeypatch):
+    monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
+    s = GitPartApi()
+    srv = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=s))
+    token = _token(asyncio.run(_call(srv, "keel_git_push", {})))
+    s.box.asks["p_000000000001"] = {"decision": "deny", "why": "not now"}
+    no = asyncio.run(_call(srv, "keel_git_push", {"confirm": token}))
+    assert no.startswith("keel: not done, the person said no in keel's Inbox: not now") and not s.ran()
+    # a repeat of the denied call gets the no again, with no new card
+    assert "the person said no" in asyncio.run(_call(srv, "keel_git_push", {})) and s.box.new_cards() == 1
+
+
+@pytest.mark.parametrize("tool,args,branch,changes,why", [
+    ("keel_git_commit", {"message": "x"}, "feat/scores", False, "nothing to commit"),
+    ("keel_git_push", {}, "main", True, "keel never pushes main"),
+    ("keel_pr_create", {"title": "x"}, "main", True, "on its base branch main"),
+])
+def test_a_part_tool_that_cannot_work_asks_nobody(monkeypatch, tool, args, branch, changes, why):
+    # #222 the precheck's reason goes back at once: no card, no token
+    monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
+    s = GitPartApi(branch=branch, changes=changes)
+    srv = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=s))
+    out = asyncio.run(_call(srv, tool, args))
+    assert out.startswith("keel: cannot run") and why in out and "ok-" not in out
+    assert s.box.new_cards() == 0 and not s.ran()
+
+
+def test_the_plugin_off_is_a_reason_not_a_card(monkeypatch):
+    monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
+    s = GitPartApi()
+    s.on = ("db",)
+    srv = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=s))
+    out = asyncio.run(_call(srv, "keel_git_push", {}))
+    assert "The Git plugin is off for shop" in out and s.box.new_cards() == 0
+
+
+def test_two_mcp_servers_with_the_same_call_get_one_card_and_it_runs_once(monkeypatch):
+    # #221 two agents (two keel2 mcp, two Tokens) make the same call: one card that names both, one run
+    monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
+    s = GitPartApi()
+    one = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=s))
+    two = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=s))
+    t1, t2 = _token(asyncio.run(_call(one, "keel_git_push", {}))), _token(asyncio.run(_call(two, "keel_git_push", {})))
+    assert s.box.new_cards() == 1 and len(s.box.cards["p_000000000001"]["askers"]) == 2
+    s.box.asks["p_000000000001"] = {"decision": "allow", "why": ""}
+    first = asyncio.run(_call(one, "keel_git_push", {"confirm": t1}))
+    second = asyncio.run(_call(two, "keel_git_push", {"confirm": t2}))
+    assert first == "Pushed feat/scores (abc1234)." and len(s.ran()) == 1
+    assert second.startswith("keel: another agent (") and "already ran or tried this same call" in second
+
+
+def test_a_restarted_mcp_server_finds_its_card_by_key_and_its_exit_closes_it(monkeypatch):
+    monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
+    s = GitPartApi()
+    old = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=s))
+    token = _token(asyncio.run(_call(old, "keel_git_push", {})))
+    new = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=s))
+    # an unknown token: the same card is found by the call's key (no second card), with a new token for it
+    again = asyncio.run(_call(new, "keel_git_push", {"confirm": token}))
+    assert "p_000000000001" in again and s.box.new_cards() == 1 and not s.ran()
+    # both servers end: the card closes when its last asker ended
+    assert mcp_server.close_questions(old) == 0 and "p_000000000001" not in s.box.closed
+    assert mcp_server.close_questions(new) == 1 and "p_000000000001" in s.box.closed
 
 
 def test_its_mcp_server_offers_only_read_tools():

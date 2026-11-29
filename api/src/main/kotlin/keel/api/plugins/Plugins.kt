@@ -17,7 +17,20 @@ import org.springframework.stereotype.Service
 
 /** v0.10.0: Settings › Plugins. enabled for this project, and whether that comes from its own choice or every project's. */
 data class PluginSwitch(val enabled: Boolean = true, val scope: String = "project")
-data class PluginAskBody(val title: String = "", val command: String = "")
+data class PluginAskBody(
+    val title: String = "",
+    val command: String = "",
+    /** #221 one card per call: the call's key (sha256 of the tool and its arguments), what it does and who asks. */
+    val key: String = "",
+    val tool: String = "",
+    val op: String = "",
+    val what: String = "",
+    val client: String = "",
+    val asker: String = "",
+)
+
+/** #221 keel2 mcp took the person's allow (it runs the call now), or closed its card at its exit. */
+data class PluginAskUse(val client: String = "", val asker: String = "")
 
 /**
  * keel's installable plugins (engine `GET /plugins`, content/plugins/<name>/plugin.yml): Database and Git. A project turns
@@ -131,18 +144,34 @@ class PluginService(
     /** A template of a plugin in the catalog shows while that plugin is on; any other plugin is not ours. */
     override fun templateOn(pid: String, plugin: String): Boolean? = if (plugin in names()) on(pid, plugin) else null
 
+    /**
+     * #221 one card per call: with a key, a card of this call the person answered in the last 10 minutes comes back
+     * first (a no, or an allow nobody used); else the engine opens the question or gives back the one that waits.
+     */
     fun ask(pid: String, body: PluginAskBody): JsonNode {
         projects.require(pid)
         if (body.command.isBlank()) throw BadRequest("Say what would run")
-        return engine.post("/plugins/ask", mapOf("project" to pid, "title" to body.title.ifBlank { "Claude Code (keel MCP)" }.take(200),
-            "command" to body.command.take(4000)))
+        val key = body.key.trim().takeIf { KEY.matches(it) }
+        if (key != null) approvals.answeredByKey(pid, key)?.let { return it }
+        val opt = { v: String, n: Int -> v.trim().take(n).ifBlank { null } }
+        val q = engine.post("/plugins/ask", mapOf("project" to pid, "title" to body.title.ifBlank { "Claude Code (keel MCP)" }.take(200),
+            "command" to body.command.take(4000), "key" to key, "tool" to opt(body.tool, 100), "op" to opt(body.op, 100),
+            "what" to opt(body.what, 200), "client" to opt(body.client, 100), "asker" to opt(body.asker, 64)))
+        if (key != null) approvals.track(q)
+        return q
+    }
+
+    fun take(qid: String, body: PluginAskUse): JsonNode = approvals.take(questionId(qid), body.client)
+
+    fun close(qid: String, body: PluginAskUse): JsonNode = approvals.closeMcp(questionId(qid), body.asker.ifBlank { null })
+
+    private fun questionId(qid: String): String {
+        if (!Regex("^p_[0-9a-f]{12}$").matches(qid)) throw BadRequest("That is not a question id")
+        return qid
     }
 
     /** keel2 mcp polls its question (core approvals): {waiting: true} until the person answers, then the answer. */
-    fun asked(qid: String): JsonNode {
-        if (!Regex("^p_[0-9a-f]{12}$").matches(qid)) throw BadRequest("That is not a question id")
-        return approvals.asked(qid)
-    }
+    fun asked(qid: String): JsonNode = approvals.asked(questionId(qid))
 
     fun github(): Map<String, Any?> {
         val hint = secrets.hintOf(GITHUB)
@@ -171,5 +200,7 @@ class PluginService(
 
     companion object {
         const val GITHUB = "GITHUB_REPO_TOKEN"
+        /** keel2 mcp's call key (mcp_confirm.Tokens.key): a sha256 in hex. */
+        private val KEY = Regex("^[0-9a-f]{64}$")
     }
 }

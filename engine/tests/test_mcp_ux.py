@@ -10,6 +10,7 @@ import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from keel_engine import mcp_confirm, mcp_server
+from inbox_fake import FakeInbox
 from test_mcp import THREAD, StubApi, call
 
 SPEC_GATE = {"step": "spec_gate", "name": "spec approval", "kind": "gate", "title": "spec approval", "options": ["approve"],
@@ -24,30 +25,20 @@ class Api(StubApi):
         self.answered = answered
         self.gets: list[str] = []
         # 0.18.64 the confirmations in keel's Inbox: id -> None (waiting) or the person's answer (read once)
-        self.asks: dict[str, dict | None] = {}
+        self.box = FakeInbox()
+        self.asks = self.box.asks
         self.inbox = True
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         path = req.url.path
         if req.method == "GET":
             self.gets.append(path)
-        if req.method == "POST" and path == "/api/projects/shop/plugins/ask":
-            if not self.inbox:
-                return httpx.Response(403, json={"error": "This needs the MCP write level: run keel2 mcp --write"})
-            self.asked = getattr(self, "asked", 0) + 1
-            qid = f"p_{self.asked:012x}"
-            self.asks[qid] = None
-            self.posts.append((path, json.loads(req.content)))
-            return httpx.Response(200, json={"id": qid, "title": "t"})
-        if req.method == "GET" and path.startswith("/api/plugins/asks/"):
-            qid = path.rsplit("/", 1)[1]
-            if qid not in self.asks:
-                return httpx.Response(404, json={"error": "keel knows no such question."})
-            got = self.asks[qid]
-            if got is None:
-                return httpx.Response(200, json={"id": qid, "waiting": True})
-            del self.asks[qid]
-            return httpx.Response(200, json={"id": qid, **got})
+        self.box.inbox = self.inbox
+        got = self.box.handle(req)
+        if got is not None:
+            if req.method == "POST" and path.endswith("/plugins/ask") and got.status_code == 200:
+                self.posts.append((path, json.loads(req.content)))
+            return got
         if req.method == "GET" and path == "/api/inbox":
             return httpx.Response(200, json={"items": []})
         if req.method == "POST" and path in ("/api/inbox/t-1/act", "/api/threads/t-1/stop"):
@@ -188,7 +179,7 @@ async def test_a_dangerous_kind_waits_for_the_persons_ok_in_keels_inbox(monkeypa
     token = token_of(await call(srv, "keel_stop_flow", {"thread_id": "t-1"}))
     api.asks["p_000000000002"] = {"decision": "deny", "why": "not now"}
     no = await call(srv, "keel_stop_flow", {"thread_id": "t-1", "confirm": token})
-    assert "said no to stop the flow in keel's Inbox (not now)" in no and len(acted(api)) == 1
+    assert "keel: not done, the person said no in keel's Inbox: not now" in no and len(acted(api)) == 1
 
 
 async def test_a_dangerous_kind_with_no_inbox_is_refused(monkeypatch):
@@ -260,3 +251,14 @@ def test_loosening_rules_and_posting_as_the_person_need_the_persons_ok_in_the_in
                  "keel_rules_mode"):
         assert mcp_confirm.out_of_band(name), name
     assert not mcp_confirm.out_of_band("keel_review_comment")      # a draft stays in keel
+
+
+@pytest.mark.parametrize("args,why", [({"op": "off"}, "name the rule"), ({"op": "remove"}, "name the pack to remove"),
+                                      ({"op": "add"}, "give the pack's YAML")])
+async def test_a_rule_edit_that_names_nothing_asks_nobody(monkeypatch, args, why):
+    """#222 keel_rule_edit's precheck: the reason at once, no card in keel's Inbox, no token."""
+    monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
+    api = Api()
+    text = await call(server(api, level="admin"), "keel_rule_edit", args)
+    assert text.startswith("keel: cannot run") and why in text and "ok-" not in text, text
+    assert api.box.new_cards() == 0

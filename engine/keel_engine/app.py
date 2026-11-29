@@ -195,6 +195,17 @@ class PluginAsk(BaseModel):
     project: str
     title: str
     command: str
+    # #221 one card per call: the call's fingerprint, what it does, who asks (mcp_confirm.py)
+    key: str | None = None
+    tool: str | None = None
+    op: str | None = None
+    what: str | None = None
+    client: str | None = None
+    asker: str | None = None
+
+
+class PluginAskClose(BaseModel):
+    asker: str | None = None
 
 
 class EvalPrepare(BaseModel):
@@ -1019,7 +1030,15 @@ def create_app(bus: EventBus | None = None, *, resume_running: bool = True) -> F
     @app.post("/plugins/ask")
     async def post_plugin_ask(body: PluginAsk, request: Request):
         """keel2 mcp --write: an acting tool (change data, commit, push, open a PR) asks the person in the Inbox."""
-        return approvals.of(request.app.state.bus).ask_person(body.project, body.title[:200], body.command[:4000])
+        cut = lambda v, n: v[:n] if v else None  # noqa: E731
+        return approvals.of(request.app.state.bus).ask_person(
+            body.project, body.title[:200], body.command[:4000], key=cut(body.key, 64), tool=cut(body.tool, 100),
+            op=cut(body.op, 100), what=cut(body.what, 200), client=cut(body.client, 100), asker=cut(body.asker, 64))
+
+    @app.post("/plugins/ask/{qid}/close")
+    async def post_plugin_ask_close(qid: str, body: PluginAskClose, request: Request):
+        """#221 keel2 mcp ended: its waiting question closes when no other MCP server asked it too."""
+        return {"closed": approvals.of(request.app.state.bus).release(qid, body.asker)}
 
     @app.get("/plugins/ask/{qid}")
     async def get_plugin_ask(qid: str, request: Request):

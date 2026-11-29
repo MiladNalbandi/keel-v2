@@ -1,5 +1,6 @@
 """The Database plugin's tools in keel's own MCP server (keel2 mcp, keel_engine/mcp_server.py): through keel's api,
-under keel's rules; the acting one waits for the person's answer in keel's Inbox.
+under keel's rules. The acting one is out of band (keel_engine/mcp_confirm.py): keel counts the rows first (a dry run),
+the call returns a token at once and runs after the person's OK in keel's Inbox (#227).
 
 #96 on a connection whose Access is private, or when Settings › Databases keeps MCP clients to "results only to you",
 the api answers a query with a result id: the client gets a link to it, never the rows."""
@@ -7,11 +8,10 @@ the api answers a query with a result id: the client gets a link to it, never th
 from __future__ import annotations
 
 import os
-import time
 from urllib.parse import quote
 
 from mcp.server.fastmcp import Context
-from keel_engine.mcp_server import KeelApi, _ask_person, _plugin_on, _project, inbox_refusal
+from keel_engine.mcp_server import ApiError, KeelApi, _plugin_on, _project, refusal
 
 
 ACCESS = {"none": "not offered to agents", "private": "reads whose rows go only to the person (you get a result id)",
@@ -77,13 +77,27 @@ def db_query(api: KeelApi, sql: str, project: str | None = None, connection: str
     return query_text(r)
 
 
-def db_change(api: KeelApi, sql: str, project: str | None = None, connection: str | None = None, sleep=time.sleep) -> str:
+def db_change_precheck(api: KeelApi, sql: str, project: str | None = None, connection: str | None = None) -> str | dict | None:
+    """#222 before keel asks anyone: the plugin is on, and the dry run (the api's change without `confirm`, a rolled
+    back transaction) counts the rows. Its refusal (no such connection, read only, bad SQL) is the reason; else the
+    card shows the rows it changes and the SQL, as the inner ask did."""
+    pid = (_project(api, project) or {}).get("id")
+    off = refusal(_plugin_on, api, pid, "db")
+    if off:
+        return off
+    try:
+        dry = api.post(f"/projects/{pid}/db/query", {"sql": sql, "connection": connection or "", "change": True})
+    except ApiError as exc:
+        if exc.status is not None and 400 <= exc.status < 500:
+            return str(exc)
+        raise
+    return {"what": f"change {dry['changed']} row(s) in {dry['connection']}", "command": dry["sql"]}
+
+
+def db_change(api: KeelApi, sql: str, project: str | None = None, connection: str | None = None) -> str:
+    """The change itself: act(confirm=True) ran it after the person's OK in keel's Inbox."""
     pid = _project(api, project)["id"]
     _plugin_on(api, pid, "db")
-    dry = api.post(f"/projects/{pid}/db/query", {"sql": sql, "connection": connection or "", "change": True})
-    ok, why = _ask_person(api, pid, f"Claude Code: change {dry['changed']} row(s) in {dry['connection']}?", dry["sql"], sleep)
-    if not ok:
-        return inbox_refusal(why)
     r = api.post(f"/projects/{pid}/db/query", {"sql": sql, "connection": connection or "", "change": True, "confirm": True})
     return f"{r['changed']} row(s) changed in {r['connection']}."
 
@@ -94,10 +108,10 @@ def _acting(srv, guard):
     first; PartServer.act in keel_engine/mcp_server.py). A keel before 0.16.1 has none: then the tool runs as it did."""
     act = getattr(srv, "act", None)
 
-    async def run(ctx, name: str, what: str, fn, *a, confirm: bool = False, **kw) -> str:
+    async def run(ctx, name: str, what: str, fn, *a, confirm: bool = False, precheck=None, **kw) -> str:
         if act is None:
             return guard(fn, *a, **kw)
-        return await act(ctx, name, what, fn, *a, confirm=confirm, **kw)
+        return await act(ctx, name, what, fn, *a, confirm=confirm, precheck=precheck, **kw)
 
     return run
 
@@ -135,6 +149,6 @@ def register(srv, api: KeelApi, guard, write: bool) -> None:
     @srv.tool(annotations=rx, structured_output=False)
     async def keel_db_change(sql: str, project: str | None = None, connection: str | None = None, ctx: Context | None = None) -> str:
         """Database plugin: change data (INSERT, UPDATE, DELETE) on a local or test database. keel counts the rows,
-        then waits up to 10 minutes for the person's OK in keel's Inbox."""
+        and asks the person in keel's Inbox: call again with the token after they approved it."""
         return await act(ctx, "keel_db_change", "change data in the database", db_change, api, sql, project, connection,
-                         confirm=True)
+                         confirm=True, precheck=db_change_precheck)

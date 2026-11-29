@@ -462,6 +462,18 @@ def _plugin_on(api: KeelApi, pid: str, name: str):
         raise ApiError(f"The {extensions.title(name)} plugin is off for {pid}: turn it on in keel (Settings › Plugins).")
 
 
+def refusal(fn, *a, **kw) -> str | None:
+    """#222 for a precheck: the api's 4xx refusal of a read (a plugin off, an unknown name) as the reason the call
+    cannot work, else None. Anything else (keel down, a 5xx) raises: then act() asks as before, never "allowed"."""
+    try:
+        fn(*a, **kw)
+    except ApiError as exc:
+        if exc.status is None and "plugin is off" in str(exc) or exc.status is not None and 400 <= exc.status < 500:
+            return str(exc)
+        raise
+    return None
+
+
 def _bound(fn, a: tuple, kw: dict) -> dict:
     """A tool call's arguments by name (its `project`, a keel_run_action's `action`); {} when they cannot be bound."""
     try:
@@ -470,35 +482,67 @@ def _bound(fn, a: tuple, kw: dict) -> dict:
         return {}
 
 
-def _confirm_question(api: KeelApi, bound: dict, name: str, what: str, client: str) -> tuple[str | None, str]:
+def _confirm_question(api: KeelApi, bound: dict, name: str, what: str, client: str, key: str | None = None,
+                      asker: str | None = None, command: str | None = None) -> tuple[dict | None, str]:
     """0.18.64 a confirmation a client without forms needs, as a question in keel's Inbox (the person approves it there,
-    out of the model's reach; mcp_confirm.py): (its id, or None and why it could not be asked)."""
+    out of the model's reach; mcp_confirm.py): (the api's answer, or None and why it could not be asked).
+
+    #221 with the call's `key` the api gives back the same card while it waits (`reused`), the person's no of the last
+    10 minutes or an allow nobody used yet (`answered`, with `decision`), so a repeat call never makes a second card."""
     try:
         pid = _project(api, bound.get("project"))["id"]
     except ApiError as exc:
         return None, str(exc)
     shown = ", ".join(f"{k}={v!r}" for k, v in bound.items() if not isinstance(v, KeelApi) and v not in (None, "", [], {}))
+    body = {"title": f"{client}: {what}?"[:200], "command": (command or f"{name}({shown})")[:4000]}
+    if key:
+        op = bound.get("op") or bound.get("action")
+        body.update({"key": key, "tool": name, "what": what[:200], "client": client, "asker": asker,
+                     **({"op": str(op)} if op else {})})
     try:
-        q = api.post(f"/projects/{pid}/plugins/ask", {"title": f"{client}: {what}?"[:200], "command": f"{name}({shown})"[:4000]})
+        q = api.post(f"/projects/{pid}/plugins/ask", body)
     except ApiError as exc:
         return None, str(exc)
-    return ((q or {}).get("id") or None), "keel's Inbox gave no question id"
+    if not (q or {}).get("id"):
+        return None, "keel's Inbox gave no question id"
+    return q, ""
 
 
 def _inbox_answer(api: KeelApi, qid: str) -> tuple[str, str]:
-    """The person's answer to a confirmation in keel's Inbox: (allow | deny | waiting | gone, why). An answer is read
-    once (the engine's approvals); gone: answered and read already, its time ended, or keel restarted."""
+    """The person's answer to a confirmation in keel's Inbox: (allow | deny | used | waiting | gone, why). gone: its
+    time ended, every MCP server that asked it ended, or keel restarted (#221: never the person's no). used: the allow
+    was taken already by another agent's call (why: "<client>|<when>")."""
     try:
         a = api.get(f"/plugins/asks/{qid}") or {}
     except ApiError as exc:
         return "gone", str(exc)
     if a.get("waiting"):
         return "waiting", ""
+    if a.get("status") in ("expired", "closed"):
+        return "gone", a.get("why") or ""
+    if a.get("decision") == "allow" and a.get("used_at"):
+        return "used", f"{a.get('used_by') or ''}|{a.get('used_at')}"
     return ("allow" if a.get("decision") == "allow" else "deny"), a.get("why") or ""
 
 
+def close_questions(srv) -> int:
+    """#221 keel2 mcp ends: the Inbox cards it asked that still wait close, unless another MCP server asked them too
+    (best effort; their time ends them anyway)."""
+    tokens, api = getattr(srv, "_keel_tokens", None), getattr(srv, "_keel_api", None)
+    if tokens is None or api is None:
+        return 0
+    n = 0
+    for qid in sorted(tokens.asked):
+        try:
+            n += bool((api.post(f"/plugins/asks/{qid}/close", {"asker": tokens.asker}) or {}).get("closed"))
+        except Exception:  # noqa: BLE001 - keel may be down already
+            pass
+    return n
+
+
 def _ask_person(api: KeelApi, pid: str, title: str, command: str, sleep=time.sleep) -> tuple[bool, str]:
-    """Ask the person in keel's Inbox and wait for the answer (Claude Code cannot show keel's card)."""
+    """Ask the person in keel's Inbox and wait for the answer. #227 only the gateway's write tools still ask this way
+    (docs/plans/mcp-fewer-oks.md 3.3, left out of part A); keel's own tools and the part tools return a token at once."""
     q = api.post(f"/projects/{pid}/plugins/ask", {"title": title, "command": command})
     deadline = time.monotonic() + ASK_WAIT
     while time.monotonic() < deadline:
@@ -510,6 +554,7 @@ def _ask_person(api: KeelApi, pid: str, title: str, command: str, sleep=time.sle
 
 
 NO_ANSWER = "Nobody answered in keel's Inbox in 10 minutes."
+NOT_ASKED = "keel could not ask in its Inbox"
 
 
 def inbox_refusal(why: str) -> str:
@@ -517,10 +562,11 @@ def inbox_refusal(why: str) -> str:
     question nobody answered (here, or the engine's own 10 minutes) still needs the person's approval."""
     from . import approvals
 
-    if not why or why in (NO_ANSWER, approvals.TIMEOUT_WHY):
-        return ("Not done: this needs the person's approval in keel's Inbox, and nobody answered yet. Ask them to "
+    if (not why or why in (NO_ANSWER, approvals.TIMEOUT_WHY, approvals.MCP_TIMEOUT_WHY, approvals.MCP_GONE_WHY)
+            or why.startswith((NOT_ASKED, "keel no longer has"))):
+        return ("keel: not done: this needs the person's approval in keel's Inbox, and nobody answered yet. Ask them to "
                 "approve it there, then call the tool again.")
-    return f"The person said no in keel's Inbox: {why}".strip()
+    return f"keel: not done, the person said no in keel's Inbox: {why}".strip()
 # 0.18.9 a new stack, a removed one and one from the marketplace (turning one off is easy to undo: no question)
 CONFIRM |= {"keel_stack_create", "keel_stack_remove", "keel_stack_market_install"}
 
@@ -549,8 +595,10 @@ class PartServer:
     def tool(self, annotations=None, structured_output: bool = False, **_kw):
         return self._reg(annotations, self.level)
 
-    async def act(self, ctx, name: str, what: str, fn, *a, confirm: bool = False, **kw) -> str:
-        return await self._act(ctx, name, what, fn, *a, confirm=confirm, **kw)
+    async def act(self, ctx, name: str, what: str, fn, *a, confirm: bool = False, precheck=None, **kw) -> str:
+        """#222 `precheck`: called with fn's own arguments, why the call cannot work (str), None, or {"what", "command"}
+        for the card."""
+        return await self._act(ctx, name, what, fn, *a, confirm=confirm, precheck=precheck, **kw)
 
 
 def build_server(write: bool = False, api: KeelApi | None = None, level: str | None = None,
@@ -641,9 +689,12 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         except ApiError as exc:
             return None, str(exc)
 
-    async def act(ctx: Context | None, name: str, what: str, fn, *a, confirm: bool | None = None, **kw) -> str:
+    async def act(ctx: Context | None, name: str, what: str, fn, *a, confirm: bool | None = None, precheck=None,
+                  **kw) -> str:
         """A write or admin call: says who acts (audit headers), asks the person first when the tool needs it (CONFIRM,
-        or a part's `confirm`)."""
+        or a part's `confirm`). docs/plans/mcp-fewer-oks.md part A: a `precheck` first (#222), one Inbox card per call
+        (#221), an out-of-band call runs only after the api's `take` of the person's allow, and the part tools of
+        INBOX_EVEN_WITH_YES ask in the Inbox under --yes and instead of a form (#227)."""
         try:
             params = ctx.session.client_params if ctx else None
             client = (params.clientInfo.name if params and params.clientInfo else None) or "an MCP client"
@@ -651,53 +702,103 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
             client = "an MCP client"
         mine = api.acting(client, name)
         a = tuple(mine if x is api else x for x in a)
-        if (name in CONFIRM if confirm is None else confirm) and not yes:
-            # 0.18.64 a client without forms gets a one-time token for this call instead of only "use --yes", and the
-            # question waits in keel's Inbox too: a dangerous kind needs the person's approval there (mcp_confirm.py)
-            key = confirm_mod.Tokens.key(name, a, kw, KeelApi)
-            bound = _bound(fn, a, kw)
-            strict = confirm_mod.out_of_band(name, bound.get("action"))
+        needs = name in CONFIRM if confirm is None else confirm
+        always = needs and confirm_mod.inbox_always(name)
+        if not needs or (yes and not always):
+            return await anyio.to_thread.run_sync(lambda: guard(fn, *a, **kw))
+        key = confirm_mod.Tokens.key(name, a, kw, KeelApi)
+        bound = _bound(fn, a, kw)
+        strict = always or confirm_mod.out_of_band(name, bound.get("action"))
+        card = {"what": what, "command": None}
+        if precheck is not None:
+            try:
+                got = await anyio.to_thread.run_sync(lambda: precheck(*a, **kw))
+            except Exception:  # noqa: BLE001 - a precheck that fails itself never allows: keel asks as before
+                log.info("keel mcp: the precheck of %s failed", name, exc_info=True)
+                got = None
+            if isinstance(got, str) and got:
+                return confirm_mod.cannot_text(what, got)
+            if isinstance(got, dict):
+                card = {"what": got.get("what") or what, "command": got.get("command")}
 
-            def no_form(bad: bool = False, closed: bool = False) -> str:
-                qid, why = _confirm_question(mine, bound, name, what, client)
-                if strict and not qid:
+        def run_taken(qid: str) -> str:
+            """#221 single use on the api's row: the call runs only when `take` said this is the first use."""
+            try:
+                r = mine.post(f"/plugins/asks/{qid}/take", {"client": client}) or {}
+            except ApiError as exc:
+                return confirm_mod.no_inbox_text(what, f"keel could not mark the person's OK as used: {exc}")
+            if not r.get("taken"):
+                if r.get("used_at"):
+                    return confirm_mod.other_ran_text(what, r.get("used_by"), r.get("used_at"))
+                return inbox(bad=True)
+            try:
+                return fn(*a, **kw)
+            except ApiError as exc:
+                return confirm_mod.spent_text(what, str(exc))
+            except Exception as exc:  # noqa: BLE001
+                log.warning("keel mcp: %s failed", name, exc_info=True)
+                return confirm_mod.spent_text(what, f"{type(exc).__name__}: {str(exc)[:300]}")
+
+        def inbox(bad: bool = False, closed: bool = False) -> str:
+            """The question in keel's Inbox (the same card while it waits) and a token for it; a recent no, or an
+            allow nobody used, comes back at once."""
+            q, why = _confirm_question(mine, bound, name, card["what"], client, key, tokens.asker, card["command"])
+            if not q:
+                if strict:
                     return confirm_mod.no_inbox_text(what, why)
-                if bad:
-                    return confirm_mod.bad_text(name, what, tokens.issue(name, key, qid), qid, strict)
-                return confirm_mod.ask_text(name, what, tokens.issue(name, key, qid), qid, strict, closed=closed)
+                return confirm_mod.ask_text(name, what, tokens.issue(name, key, None), None, False, closed=closed)
+            qid = q["id"]
+            if q.get("answered"):
+                if q.get("decision") == "deny":
+                    return confirm_mod.denied_text(what, q.get("why") or "")
+                return run_taken(qid)
+            token = tokens.issue(name, key, qid)
+            if bad:
+                return confirm_mod.bad_text(name, what, token, qid, strict)
+            return confirm_mod.ask_text(name, what, token, qid, strict, closed=closed)
 
-            given = confirm_mod.GIVEN.get()
-            if given:
-                ok, qid = tokens.look(given, name, key)
-                if not ok:
-                    tokens.take(given, name, key)
-                    return await anyio.to_thread.run_sync(lambda: no_form(bad=True))
-                if qid:
-                    said, why = await anyio.to_thread.run_sync(lambda: _inbox_answer(mine, qid))
-                    if said == "waiting" and strict:
-                        return confirm_mod.waiting_text(name, what, qid)       # the token stays open
-                    if said == "deny":
-                        tokens.take(given, name, key)
-                        return confirm_mod.denied_text(what, why)
-                    if said == "gone" and strict:
-                        tokens.take(given, name, key)
-                        return await anyio.to_thread.run_sync(lambda: no_form(bad=True))
-                elif strict:
-                    tokens.take(given, name, key)
-                    return await anyio.to_thread.run_sync(no_form)
+        given = confirm_mod.GIVEN.get()
+        if given:
+            ok, qid = tokens.look(given, name, key)
+            if not ok:
+                # #221 a token this server does not know (a restarted MCP server, another agent's token, other
+                # arguments): the call's own card is looked up by its key, never a second card for it
                 tokens.take(given, name, key)
-            elif not ask_mod.can_elicit(ctx):
-                return await anyio.to_thread.run_sync(no_form)
+                return await anyio.to_thread.run_sync(lambda: inbox(bad=True))
+            if qid:
+                said, why = await anyio.to_thread.run_sync(lambda: _inbox_answer(mine, qid))
+                if said == "waiting" and strict:
+                    return confirm_mod.waiting_text(name, what, qid)       # the token stays open
+                if said == "deny":
+                    tokens.take(given, name, key)
+                    return confirm_mod.denied_text(what, why)
+                if said == "used":
+                    tokens.take(given, name, key)
+                    by, _, at = why.partition("|")
+                    return confirm_mod.other_ran_text(what, by or None, at or None)
+                if said == "gone" and strict:
+                    tokens.take(given, name, key)
+                    return await anyio.to_thread.run_sync(lambda: inbox(bad=True))
+                tokens.take(given, name, key)
+                if said == "allow":
+                    return await anyio.to_thread.run_sync(lambda: run_taken(qid))
+            elif strict:
+                tokens.take(given, name, key)
+                return await anyio.to_thread.run_sync(inbox)
             else:
-                try:
-                    res = await ctx.elicit(message=f"keel: {what}?", schema=Confirm)
-                except Exception:  # noqa: BLE001 - a client that says it has forms and then shows none: the token way
-                    log.info("keel mcp: the client's form failed for %s", name, exc_info=True)
-                    return await anyio.to_thread.run_sync(no_form)
-                if res.action != "accept" or not getattr(res.data, "confirm", False):
-                    # 0.22.0 a form that came back without a yes is not a "no": a client that cannot show the form
-                    # declines or closes it by itself. Nothing is done; the question waits in keel's Inbox.
-                    return await anyio.to_thread.run_sync(lambda: no_form(closed=True))
+                tokens.take(given, name, key)
+        elif always or not ask_mod.can_elicit(ctx):
+            return await anyio.to_thread.run_sync(inbox)
+        else:
+            try:
+                res = await ctx.elicit(message=f"keel: {what}?", schema=Confirm)
+            except Exception:  # noqa: BLE001 - a client that says it has forms and then shows none: the token way
+                log.info("keel mcp: the client's form failed for %s", name, exc_info=True)
+                return await anyio.to_thread.run_sync(inbox)
+            if res.action != "accept" or not getattr(res.data, "confirm", False):
+                # 0.22.0 a form that came back without a yes is not a "no": a client that cannot show the form
+                # declines or closes it by itself. Nothing is done; the question waits in keel's Inbox.
+                return await anyio.to_thread.run_sync(lambda: inbox(closed=True))
         return await anyio.to_thread.run_sync(lambda: guard(fn, *a, **kw))
 
     async def ask_first(ctx, project, thread_id, decision, why, answers, choice, ask_person):
@@ -1414,7 +1515,8 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         read-twice) or a pack as pack/<id>. Rules that protect secrets or history never switch off."""
         what = {"add": "add a rule pack", "change": f"change the rule pack {pack}", "remove": f"remove the rule pack {pack}",
                 "off": f"switch off {rule}", "on": f"switch on {rule}"}.get(op, op)
-        return await act(ctx, "keel_rule_edit", what, more.rule_edit, api, op, pack, yaml, rule, project)
+        return await act(ctx, "keel_rule_edit", what, more.rule_edit, api, op, pack, yaml, rule, project,
+                         precheck=more.rule_edit_precheck)
 
     # ---------------------------------------------------------------- 0.18.64 the base and the remotes
     # after every tool keel listed before (their order stays), before the marketplace's
@@ -1636,6 +1738,7 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
     via = gateway_mod.configured()
     if via:
         gateway_mod.attach(srv, via, None if yes else lambda server, tool, args: _gateway_ask(api, server, tool, args))
+    srv._keel_tokens, srv._keel_api = tokens, api      # #221 keel2 mcp's exit closes the cards it asked
     return srv
 
 
@@ -1649,7 +1752,7 @@ def _gateway_ask(api: KeelApi, server: str, tool: str, args: dict) -> tuple[bool
         return _ask_person(api.acting("keel gateway", f"{server}__{tool}"), pid,
                            f"An agent wants to run {server}'s {tool}"[:200], f"{server}.{tool}({shown})")
     except ApiError as exc:
-        return False, str(exc)
+        return False, f"{NOT_ASKED} ({exc})"
 
 
 PLUGIN_ENV = ("KEEL_PLUGIN_PATHS", "KEEL_PLUGIN_ADDONS")
@@ -1686,7 +1789,11 @@ def main(argv: list[str] | None = None) -> None:
                                                            "model's acting tools then run with no question to you")
     args = parser.parse_args(argv)
     plugin_env()                    # before allowed(): --allow may name a plugin's tool
-    run_stdio(build_server(level=level(argv), allow=allowed(argv), yes=bool(args.yes)))
+    srv = build_server(level=level(argv), allow=allowed(argv), yes=bool(args.yes))
+    try:
+        run_stdio(srv)
+    finally:
+        close_questions(srv)
 
 
 def run_stdio(srv) -> None:

@@ -206,6 +206,29 @@ def test_what_posts_to_the_host_asks_the_person_first(tool, args):
     assert [c for c in s.calls if c[0] == "POST"]
 
 
+@pytest.mark.parametrize("tool,args,why", [
+    ("keel_review_reply", {"thread_id": "th1", "body": "x", "branch": None}, "a branch review is not on GitHub or GitLab"),
+    ("keel_review_reply", {"thread_id": "th9", "body": "x", "pr": 7}, "there is no thread th9 on pull request #7"),
+    ("keel_review_resolve", {"thread_id": "th9", "pr": 7}, "there is no thread th9"),
+    ("keel_review_submit", {"event": "APPROVE"}, "a branch review is not on GitHub or GitLab"),
+    ("keel_review_merge", {"pr": 7}, "pull request #7 is merged already"),
+])
+def test_a_post_that_cannot_work_asks_nobody(tool, args, why, monkeypatch):
+    """#222 the precheck's reason goes back at once: no card in keel's Inbox, nothing posted."""
+    monkeypatch.setitem(VIEW, "state", "merged" if tool == "keel_review_merge" else "open")
+    s = ReviewApi()
+
+    async def call() -> str:
+        srv = mcp_server.build_server(level="write", api=api_on(s))
+        async with create_connected_server_and_client_session(srv._mcp_server) as client:
+            r = await client.call_tool(tool, {**{k: v for k, v in args.items() if v is not None}, "project": "shop"})
+            return r.content[0].text
+
+    out = asyncio.run(call())
+    assert out.startswith("keel: cannot run") and why in out and "Nothing was asked" in out, out
+    assert not [c for c in s.calls if c[0] == "POST"]
+
+
 def test_a_draft_needs_no_question():
     s = ReviewApi()
 

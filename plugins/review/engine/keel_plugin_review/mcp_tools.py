@@ -488,14 +488,40 @@ def review_merge(api: KeelApi, method: str = "merge", delete_branch: bool = Fals
     return (f"Merged {_name(v)} ({method})" if r.get("merged") else f"Not merged {_name(v)}") + (f": {r['message']}" if r.get("message") else ".")
 
 
+def _refused(exc: ApiError) -> bool:
+    return exc.status is not None and 400 <= exc.status < 500
+
+
+def post_precheck(api: KeelApi, thread_id: str | None = None, *_a, project: str | None = None, pr: int | None = None,
+                  merge: bool = False) -> str | None:
+    """#222 why a post on GitHub or GitLab cannot work, before keel asks anyone: a branch review (it has no threads and
+    no pull request), an unknown thread, a merge of a closed pull request. A 4xx of the api (no such pull request) is
+    the reason; keel down raises, and then keel asks as before."""
+    try:
+        _pid, v = _open(api, project, pr, None)
+    except ApiError as exc:
+        if _refused(exc):
+            return str(exc)
+        raise
+    if v.get("kind") != "pr":
+        return "a branch review is not on GitHub or GitLab: name its pull request (pr)."
+    if merge and str(v.get("state") or "").lower() in ("closed", "merged"):
+        return f"{_name(v)} is {str(v['state']).lower()} already."
+    if thread_id is not None and not any(str(t.get("id")) == str(thread_id) for t in v.get("threads") or []):
+        return f"there is no thread {thread_id} on {_name(v)} (keel_review_threads lists them)."
+    return None
+
+
 def _acting(srv, guard):
     """keel's way to run an acting tool (keel 0.16.1: who acts, and with `confirm` the person's OK through the client
     first; PartServer.act in keel_engine/mcp_server.py). A keel before 0.16.1 has none: then the tool runs as it did."""
     act = getattr(srv, "act", None)
 
-    async def run(ctx, name: str, what: str, fn, *a, confirm: bool = False, **kw) -> str:
+    async def run(ctx, name: str, what: str, fn, *a, confirm: bool = False, precheck=None, **kw) -> str:
         if act is None:
             return guard(fn, *a, **kw)
+        if precheck is not None:        # #222 a keel before part A has no precheck
+            kw["precheck"] = precheck
         return await act(ctx, name, what, fn, *a, confirm=confirm, **kw)
 
     return run
@@ -590,7 +616,8 @@ def register(srv, api: KeelApi, guard, write: bool) -> None:
     async def keel_review_reply(thread_id: str, body: str, project: str | None = None, pr: int | None = None, ctx: Context | None = None) -> str:
         """Code Review plugin: reply on a pull request's thread (ids from keel_review_files). It is posted on GitHub or
         GitLab at once, so the person says yes first."""
-        return await act(ctx, "keel_review_reply", f"post a reply on thread {thread_id}", review_reply, api, thread_id, body, project, pr, confirm=True)
+        return await act(ctx, "keel_review_reply", f"post a reply on thread {thread_id}", review_reply, api, thread_id, body, project, pr, confirm=True,
+                         precheck=lambda _api, tid, _body, project=None, pr=None: post_precheck(_api, tid, project=project, pr=pr))
 
     @srv.tool(annotations=out, structured_output=False)
     async def keel_review_resolve(thread_id: str, resolved: bool = True, project: str | None = None, pr: int | None = None,
@@ -598,7 +625,8 @@ def register(srv, api: KeelApi, guard, write: bool) -> None:
         """Code Review plugin: resolve a thread (or open it again with resolved=false), on GitHub or GitLab, after the
         person's yes."""
         return await act(ctx, "keel_review_resolve", f"{'resolve' if resolved else 'reopen'} thread {thread_id}", review_resolve, api, thread_id,
-                         resolved, project, pr, confirm=True)
+                         resolved, project, pr, confirm=True,
+                         precheck=lambda _api, tid, _r=True, project=None, pr=None: post_precheck(_api, tid, project=project, pr=pr))
 
     @srv.tool(annotations=rw, structured_output=False)
     async def keel_review_explain(project: str | None = None, pr: int | None = None, branch: str | None = None, ctx: Context | None = None) -> str:
@@ -618,7 +646,8 @@ def register(srv, api: KeelApi, guard, write: bool) -> None:
         """Code Review plugin: send your review of a pull request with every draft comment: APPROVE, REQUEST_CHANGES or
         COMMENT, with an optional text. The person says yes first."""
         return await act(ctx, "keel_review_submit", f"send your review ({event})" + (f" on #{pr}" if pr else ""), review_submit, api, event, body,
-                         project, pr, confirm=True)
+                         project, pr, confirm=True,
+                         precheck=lambda _api, _e, _b="", project=None, pr=None: post_precheck(_api, project=project, pr=pr))
 
     gone = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
     merge = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True)
@@ -706,4 +735,6 @@ def register(srv, api: KeelApi, guard, write: bool) -> None:
         """Code Review plugin: merge your own pull request on GitHub or GitLab (method merge, squash or rebase;
         delete_branch after). The person says yes first."""
         return await act(ctx, "keel_review_merge", f"merge #{pr} ({method})" if pr else f"merge the pull request ({method})", review_merge, api,
-                         method, delete_branch, project, pr, confirm=True)
+                         method, delete_branch, project, pr, confirm=True,
+                         precheck=lambda _api, _m="merge", _d=False, project=None, pr=None: post_precheck(_api, project=project, pr=pr,
+                                                                                                         merge=True))

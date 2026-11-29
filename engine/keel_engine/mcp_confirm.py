@@ -49,13 +49,25 @@ OUT_OF_BAND = {"keel_delete_run", "keel_remove_project", "keel_stack_remove", "k
                "keel_rules_mode",                                                       # 0.40 keel's rules turned off
                "keel_rule_edit",                                                        # a rule pack off, changed or removed
                "keel_review_reply", "keel_review_resolve", "keel_review_submit",          # posted as the person
-               "keel_review_merge"}
+               "keel_review_merge",
+               "keel_git_commit", "keel_git_push", "keel_pr_create", "keel_ci_rerun",   # #227 part tools: Inbox only
+               "keel_db_change"}
 OUT_OF_BAND_ACTIONS = {"open_pr", "pr"}     # keel_run_action actions that publish (they push a branch)
+
+
+# #227 the part tools whose Inbox card was their gate (their inner ask is gone): their card stays under `keel2 mcp
+# --yes`, and a client with forms gets the Inbox card too (no tool loses its Inbox gate, docs/plans/mcp-fewer-oks.md 3.3)
+INBOX_EVEN_WITH_YES = {"keel_git_commit", "keel_git_push", "keel_pr_create", "keel_ci_rerun", "keel_db_change"}
 
 
 def token_only() -> bool:
     """KEEL_MCP_CONFIRM=token: the token alone confirms every kind again (keel 0.18.64's first way)."""
     return os.environ.get("KEEL_MCP_CONFIRM", "").strip().lower() == "token"
+
+
+def inbox_always(name: str) -> bool:
+    """True for a part tool of INBOX_EVEN_WITH_YES: its Inbox card is asked under --yes and instead of a form."""
+    return name in INBOX_EVEN_WITH_YES and not token_only()
 
 
 def out_of_band(name: str, action: str | None = None) -> bool:
@@ -72,6 +84,10 @@ class Tokens:
         self._open: dict[str, tuple[str, str, float, str | None]] = {}
         self._lock = threading.Lock()
         self.clock = clock or (lambda: time.monotonic())      # looked up at each call (tests move the clock)
+        # #221 this MCP server's id as an asker of Inbox cards (the engine closes a card when all its askers ended),
+        # and the cards it asked (closed when it exits: keel2 mcp's close)
+        self.asker = "mcp-" + secrets.token_hex(6)
+        self.asked: set[str] = set()
 
     @staticmethod
     def key(name: str, args: tuple, kw: dict, skip: type | tuple = ()) -> str:
@@ -86,6 +102,8 @@ class Tokens:
         with self._lock:
             self._open = {t: v for t, v in self._open.items() if v[2] > now}       # the old ones go
             self._open[token] = (name, key, now + (INBOX_TTL if question else TTL), question)
+            if question:
+                self.asked.add(question)
         return token
 
     def look(self, token: str, name: str, key: str) -> tuple[bool, str | None]:
@@ -140,7 +158,34 @@ def waiting_text(name: str, what: str, question: str) -> str:
 
 
 def denied_text(what: str, why: str = "") -> str:
-    return f"keel: not done — the person said no to {what} in keel's Inbox" + (f" ({why})." if why else ".")
+    """#226 the person's no, never words that read like "still waiting"."""
+    return f"keel: not done, the person said no in keel's Inbox: {why or 'no reason given'} ({what})."
+
+
+def cannot_text(what: str, why: str) -> str:
+    """#222 a precheck's reason: the call cannot work, so keel asked nobody."""
+    return f"keel: cannot run {what}: {why} Nothing was asked in keel's Inbox."
+
+
+def other_ran_text(what: str, by: str | None, at: str | None) -> str:
+    """#221 one allow runs a call once: a second agent with the same call is told the first one ran it."""
+    who = by or "an MCP client"
+    when = f" at {at[11:16]}" if at and len(at) >= 16 else ""
+    return (f"keel: another agent ({who}) already ran or tried this same call ({what}) under the person's OK{when}; read "
+            "its result with keel_status / keel_review_threads. It was not run again.")
+
+
+def spent_text(what: str, error: str) -> str:
+    """#221 the call failed after the person's OK was taken: the OK is spent."""
+    return f"keel: it was not done ({what}: {error}); call again to ask the person again."
+
+
+def card_title(clients: list[str], what: str, project: str) -> str:
+    """#226 the card names the client(s) that asked, the call and the project: "Claude Code wants to push the branch
+    (project shop)". An MCP call carries no flow, so the card names none."""
+    names = [c for c in dict.fromkeys(clients) if c] or ["An MCP client"]
+    who = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return f"{who} {'wants' if len(names) == 1 else 'want'} to {what} (project {project})"[:200]
 
 
 def no_inbox_text(what: str, why: str) -> str:

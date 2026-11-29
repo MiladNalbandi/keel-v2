@@ -176,6 +176,72 @@ def test_plugin_asks_reach_the_broker_with_the_events_keel_sent_before(client):
     assert asked["thread_id"] == "mcp" and asked["step"] == "helper" and asked["data"]["id"] == q["id"]
 
 
+# ------------------------------------------------------------------ #221 keel2 mcp's cards (docs/plans/mcp-fewer-oks.md 3.1)
+
+KEY = "a" * 64
+
+
+def test_the_same_call_while_it_waits_is_the_same_card_naming_both_clients(broker):
+    one = broker.ask_person("shop", "t", "git push", key=KEY, tool="keel_git_push", what="push the branch",
+                            client="Claude Code", asker="mcp-1")
+    two = broker.ask_person("shop", "t", "git push", key=KEY, tool="keel_git_push", what="push the branch",
+                            client="opencode", asker="mcp-2")
+    assert two["id"] == one["id"] and two["reused"] and not one.get("reused")
+    assert one["title"] == "Claude Code wants to push the branch (project shop)"
+    assert two["title"] == "Claude Code and opencode want to push the branch (project shop)" and two["clients"] == ["Claude Code", "opencode"]
+    assert len(broker.pending("shop")) == 1 and len(events(broker, "approval.asked")) == 1
+    # another project, or other arguments: another card
+    assert broker.ask_person("blog", "t", "git push", key=KEY, client="Claude Code")["id"] != one["id"]
+    assert broker.ask_person("shop", "t", "git push", key="b" * 64, client="Claude Code")["id"] != one["id"]
+
+
+def test_two_mcp_servers_asking_at_the_same_moment_make_one_card(broker):
+    ids, go = [], threading.Barrier(8)
+
+    def ask(n):
+        go.wait()
+        ids.append(broker.ask_person("shop", "t", "x", key=KEY, client=f"c{n}", asker=f"mcp-{n}")["id"])
+
+    threads = [threading.Thread(target=ask, args=(n,)) for n in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len(set(ids)) == 1 and len(broker.pending("shop")) == 1
+
+
+def test_a_card_closes_when_its_last_mcp_server_ended(broker):
+    q = broker.ask_person("shop", "t", "x", key=KEY, client="Claude Code", asker="mcp-1")
+    broker.ask_person("shop", "t", "x", key=KEY, client="opencode", asker="mcp-2")
+    assert not broker.release(q["id"], "mcp-1") and broker.pending("shop")
+    assert broker.release(q["id"], "mcp-2") and not broker.pending("shop")
+    done = events(broker, "approval.answered")[-1]["data"]
+    assert done["status"] == "closed" and done["by"] == "keel" and done["why"] == approvals.MCP_GONE_WHY
+    # a KeelBot question is never closed this way
+    kb = broker.open("command", "shop", "t", "ls", source="keelbot", session="h_1")
+    assert not broker.release(kb["id"], None) and broker.pending("shop")
+
+
+def test_an_mcp_card_nobody_answered_ends_after_ten_minutes(broker):
+    now = [1000.0]
+    broker.clock = lambda: now[0]
+    q = broker.ask_person("shop", "t", "x", key=KEY, client="Claude Code")
+    now[0] += approvals.MCP_TTL - 1
+    assert broker.asked(q["id"]) == {"id": q["id"], "waiting": True}
+    now[0] += 2
+    assert broker.asked(q["id"]) == {"id": q["id"], "decision": "deny", "why": approvals.MCP_TIMEOUT_WHY}
+    assert events(broker, "approval.answered")[-1]["data"]["status"] == "expired"
+    # the next same call asks again, with one new card
+    assert broker.ask_person("shop", "t", "x", key=KEY, client="Claude Code")["id"] != q["id"]
+
+
+def test_the_close_route_releases_one_asker(client):
+    q = client.post("/plugins/ask", json={"project": "demo", "title": "t", "command": "push", "key": KEY, "tool": "keel_git_push",
+                                          "what": "push the branch", "client": "Claude Code", "asker": "mcp-1"}).json()
+    assert q["title"] == "Claude Code wants to push the branch (project demo)" and q["key"] == KEY
+    assert client.post(f"/plugins/ask/{q['id']}/close", json={"asker": "mcp-9"}).json() == {"closed": False}
+    assert client.post(f"/plugins/ask/{q['id']}/close", json={"asker": "mcp-1"}).json() == {"closed": True}
+    assert client.get("/approvals").json() == []
+
+
 # ------------------------------------------------------------------ the hook's ask path
 
 
