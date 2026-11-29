@@ -249,6 +249,11 @@ DOCS: dict[str, dict] = {
             "Fails when a run failed (in ship the step is soft: the final review shows it as an exception).",
         ],
     },
+    "gate_check": {
+        "summary": "keel-gate's verdict on one tool call of an agent keel did not start (keel_gate_check; keel's Claude Code mod).",
+        "steps": ["Judges the call with keel's safety rules (as in Safety only) and its safety tier: T3 deny, T2 ask, else allow; "
+                  "writes the verdict as a line in the project's History. Runs nothing, changes nothing."],
+    },
     "commit_style": {
         "summary": "The project's commit style, for an agent that wants to commit like the team (keel_commit_style).",
         "steps": ["Reads git.commit_template in .keel/config.yml, else the style most of the team's recent commits share; "
@@ -789,7 +794,7 @@ DOCS: dict[str, dict] = {
 # "flow-only" (also the default for an action not named here; tests/test_explain.py keeps the list current).
 ACTION_LEVELS: dict[str, str] = {
     **{n: "read" for n in ("audit", "trace", "trace_strict", "arch", "arch_detect", "coverage_report", "lint_scope",
-                           "lint_report", "review_lenses", "ci_report", "commit_style")},
+                           "lint_report", "review_lenses", "ci_report", "commit_style", "gate_check")},
     **{n: "write" for n in ("verify_release", "verify_coverage", "verify_fast", "verify_deps", "verify_lint", "lint_run",
                             "knowledge_check", "memory_check", "push_check", "pr", "ci_pipeline")},
     **{n: "admin" for n in ("arch_set", "open_pr")},

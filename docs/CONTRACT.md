@@ -4219,3 +4219,32 @@ GET  /api/plugins/cluster/contexts             -> ... own_kubeconfig, contexts[]
   keel-native-start drops the variable), `scripts/test-keel2-launcher.sh` (keel2's native start passes the file,
   `KEEL_HIDE`, `KEEL2_HOME`), `tools/keel-plugin` `test_dev.py`, `desktop/test/unit.test.ts` (a start writes the token
   file, 0600, and passes no `KEEL_INTERNAL_TOKEN`).
+
+## 0.42.0: keel inside Claude Code (the mod, #266)
+
+- `clients/claude-code/`: a Claude Code mod (a plugin of function hooks: `.claude-plugin/plugin.json`,
+  `hooks/register.tsx`), listed in the repository's `.claude-plugin/marketplace.json` (`/plugin install keel
+  --marketplace MiladNalbandi/keel-v2`). Its manifest starts `keel2 mcp --write` as its MCP server `keel`. Hooks:
+  `session.start` (connect, the first view, `/keel`, the pane, a view every 15 s), `prompt.compose` (the brief as the
+  last system prompt section, `keel:brief`, scope session, fixed at the first view), `tool.check` (the model's own
+  calls only, `next.origin.plugin == "engine"`: keel_approve_gate / keel_answer / keel_edit_gate /
+  keel_reject_with_document refused; keel_client_view / keel_gate_check refused; Bash, Edit, Write, MultiEdit,
+  NotebookEdit, Read, Grep, Glob, LS judged by keel_gate_check), `command.run` (`/keel`), `ui.render` (AbovePrompt
+  band, the `keel` Pane). Options: `guard` on | strict | off (on: keel not answering in 5 s → Claude Code decides;
+  strict: changes refused), `client` (the History's name).
+- MCP, read level: `keel_client_view(project?)` → JSON `{project {id, name, root, branch} | null, why?, rules_mode,
+  flows [{id, workflow, title, status, at, branch, criteria}] (8 newest), waiting [{thread_id, id, item_id, kind,
+  title, ac, options, choices [{name, label}], simple}] (10), waiting_total, url, inbox_url, brief}` (`mcp_client.py`;
+  reads `/projects`, `/projects/{id}/settings`, `/projects/{id}/runs`, `/inbox`). `keel_gate_check(tool, input, cwd?,
+  project?, client?)` → JSON `{decision allow | ask | deny | error, tier, rule, reason, judged, rules, project}`.
+- Engine read action `gate_check` (`ACTION_LEVELS` read; api `McpLevelGuard.READ_ACTIONS`): `safety/client_gate.check`
+  runs `hook.decide` with `{root, phase: none, rules_mode: safety-only, _cwd}` (outside a flow there is no phase: the
+  rules Safety only keeps) and `safety.judge`: refused → deny (tier T3 when keel-gate's T3 refused it); T3 not refused
+  by a rule → deny; T2 → ask; else allow. A tool keel does not judge: allow, `judged: false`, no History line.
+- History: a read action's `update.history` lines are written by `POST /projects/{pid}/actions/{name}`
+  (`Recorder.add`). A client line: `source: "client"`, `agent` the client's name, `thread: null`, `action` allow |
+  ask | deny, `rules: "safety-only"`. The web History shows the group under the client's name and `ask` as "asked
+  you", and filters on it.
+- Tests: `engine/tests/test_client_gate.py`, `web/src/test/safetyhistory.test.tsx`, `clients/claude-code/test/
+  keel.test.tsx` (`claude plugin test clients/claude-code`; not on CI: it needs the claude CLI).
+

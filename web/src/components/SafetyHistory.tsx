@@ -22,6 +22,7 @@ function Outcome({ l }: { l: HistoryLine }) {
     return <Pill tone={l.action === "allow" ? "ok" : "bad"}>{said}</Pill>;
   }
   if (l.action === "deny") return <Pill tone="bad" title="keel's guard stopped this call before it ran">blocked</Pill>;
+  if (l.action === "ask") return <Pill tone="warn" title="keel-gate asked you before it ran (your agent's own permission question)">asked you</Pill>;
   if (l.ok === false) return <Pill tone="warn" title="It ran and failed">ran, failed</Pill>;
   return <Pill tone="ok">ran</Pill>;
 }
@@ -96,7 +97,7 @@ export function SafetyHistory({ pid, rule }: { pid: string; rule?: string }) {
             onChange={(e) => setQ(e.target.value)} onBlur={() => set({ q: q.trim() || undefined })} />
           <label className="sh-sel">Decision{" "}
             <select value={filter.action ?? ""} onChange={(e) => set({ action: e.target.value || undefined })}>
-              <option value="">all</option><option value="allow">ran</option><option value="deny">blocked or denied</option>
+              <option value="">all</option><option value="allow">ran</option><option value="deny">blocked or denied</option><option value="ask">asked you</option>
             </select>
           </label>
           <label className="sh-sel">Tier{" "}
@@ -119,10 +120,10 @@ export function SafetyHistory({ pid, rule }: { pid: string; rule?: string }) {
           <div className="empty">{c?.total ? "No call matches these filters." : "Nothing recorded yet. Every tool call of a flow's agents and of KeelBot shows here once it runs."}</div>
         )}
         {page && groups(page.items).map((g, i) => (
-          <section key={`${g.thread}-${i}`} className="sh-group" aria-label={`Run ${g.thread}`}>
+          <section key={`${g.thread}-${i}`} className="sh-group" aria-label={g.source === "client" ? g.agent || "Your agent" : `Run ${g.thread}`}>
             <div className="sh-ghead">
-              <b>{g.source === "keelbot" ? "KeelBot" : "Flow"}</b> <span className="mono sub">{g.thread}</span>
-              {g.step && <span className="tag">{g.step}</span>}{g.agent && g.agent !== "KeelBot" && <span className="sub">{g.agent}</span>}
+              <b>{g.source === "keelbot" ? "KeelBot" : g.source === "client" ? g.agent || "Your agent" : "Flow"}</b> <span className="mono sub">{g.thread}</span>
+              {g.step && <span className="tag">{g.step}</span>}{g.agent && g.agent !== "KeelBot" && g.source !== "client" && <span className="sub">{g.agent}</span>}
               <span className="row" style={{ marginLeft: "auto", gap: 6 }}>
                 {!filter.thread && g.thread && <button className="btn sm ghost" type="button" onClick={() => set({ thread: g.thread })}>Only this run</button>}
                 {g.source === "flow" && g.thread && <button className="btn sm ghost" type="button" onClick={() => go("flow", g.thread)}>Open the flow</button>}

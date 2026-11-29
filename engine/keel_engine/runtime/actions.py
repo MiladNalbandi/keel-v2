@@ -47,6 +47,7 @@ VERDICT_ACTIONS = {
     "verify_deps": verdict_actions.verify_deps, "audit": verdict_actions.audit, "trace": verdict_actions.trace,
     "trace_strict": lambda a: verdict_actions.trace(a, strict=True), "arch": verdict_actions.arch,
     "commit_style": verdict_actions.commit_style_action,     # #237 keel_commit_style
+    "gate_check": verdict_actions.gate_check_action,         # #266 keel_gate_check (keel's Claude Code mod)
     "pr": verdict_actions.pr, "open_pr": verdict_actions.open_pr,
     "review_lenses": ship.review_lenses, "coverage_report": ship.coverage_report, "memory_plan": ship.memory_plan,
     "memory_skip": ship.memory_skip, "knowledge_scan": ship.knowledge_scan, **lint_actions.ACTIONS,
