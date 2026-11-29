@@ -1,6 +1,6 @@
 # One connection per flow (#267)
 
-Status: plan, round 2 (round 1: changes needed, STU-177). Issue: #267. Related: #212 (a goldfish review from a gate ran
+Status: plan, round 3 (round 1 STU-177 and round 2 STU-178: changes needed). Issue: #267. Related: #212 (a goldfish review from a gate ran
 on the fake model).
 
 ## 1. Why
@@ -73,7 +73,8 @@ flow starts), task picking (`task_pick.py`). The only model calls in a running f
    itself.
 4. There are exactly **two** ways a flow on a connected session may use something else, and both need a **person's**
    answer that names the target connection, in every run mode (4.5): one step run on an API connection, and a goldfish
-   review child flow on an API connection. Nothing else crosses the connection.
+   review child flow on an API connection. A person may also move the flow to another connected session of the same
+   project (4.5c). Nothing else crosses the connection, and a session or an agent can never approve its own switch.
 5. The connection shows on the Start drawer, the Flow page header and each step's line in the flow stream (4.7).
 6. Flows at once may use different connections; each keeps its own (it lives in the flow's state, not the project).
 
@@ -99,7 +100,7 @@ The flow's state gets `connection` (set once at the start, `state.connection`; o
 | Provider | One connection is | A model is on it when |
 |---|---|---|
 | `claude`, `codex`, `copilot`, `vertex` | the provider (one key or login, one Vertex project) | `model.provider` is the provider |
-| `local` | **one server** (`endpoint`, a name in Settings › Local models) | `model.provider == "local"` and its id is `<endpoint>/<model>`, or a bare id when that server is the only one (the rule of `models/local.py` `split`) |
+| `local` | **one server** (`endpoint`, a name in Settings › Local models) | `model.provider == "local"` and its **canonical** id `<endpoint>/<model>` names that server (see "Local models" below) |
 | `fake` | the fake model | `model.provider == "fake"` |
 | a session | one session id | (no keel model runs on it) |
 
@@ -121,6 +122,21 @@ first model of that server.
 | `local` | `keys["local"]` parses and has a server named `endpoint` | "keel has no local model server called gpu-box" |
 | `fake` | always | — |
 | session | a session with this id was seen within `CONNECTED_S` (at the start); for a waiting step, 4.4 | "the connected session Claude Code (3f9c…) is not connected" |
+
+**Local models: the exact config a step gets.** `keys["local"]` holds every configured server with its credentials, and
+`local.split` takes an unmatched bare id when there is one server. For a flow:
+
+- At the start, every local model in the flow's table (the connection's model, agents' own models) gets a **canonical
+  id** `<server>/<model>`: a bare id is resolved against the **whole** server list the api has (`servers.local()`), and
+  only when exactly one server is configured; otherwise it is "not on the connection" and gets pinned. The canonical
+  ids are what the flow keeps, so a second server added later does not change which server a bare id meant.
+- **One function makes the step's keys**: `dispatch_keys(connection, ctx.keys)` returns the keys of the connection's
+  provider only, and for `local` a `keys["local"]` with **only the selected server** in it. The guard (4.4) checks
+  exactly this bundle, and it is the bundle the runner gets (`AgentRequest.key` and `.keys`) and the `flow_fix` hook
+  gets. Nothing else of `ctx.keys` reaches a model call.
+- **Precedence**: the connection's own key names (`claude`, `codex`, `copilot`, `copilot_login`, `vertex`, `local`) come
+  only from `keysFor(connection)`. A plugin's contributed keys (`contributedKeys`) and the MCP env may not set them: the
+  api drops such names from those maps (logged), so the bundle the guard checks is the one the runner receives.
 
 The api sends `keys["copilot_login"] = "machine"` when `ConnectionService` knows the machine login works (kv
 `COPILOT_MACHINE_LOGIN`, the same thing `keyView` uses today), so a tokenless Copilot is ready on both sides. A call
@@ -153,7 +169,7 @@ Order in `buildStart` (the api), one place, before anything reads `models`:
    the list of ready connections.
 3. **Fake.** `refuseFake` checks the **connection**, not the models table: a `fake` connection needs `allow_fake`, the
    demo project or `fakeOnRealProjects`. `KEEL_FAKE=1` is the engine's: the engine resolves the effective connection at
-   `start_thread` (`config.fake()` → `{"kind": "api", "provider": "fake", "why": "KEEL_FAKE"}`, the picked one kept as
+   a top-level `start_thread` (4.8) (`config.fake()` → `{"kind": "api", "provider": "fake", "why": "KEEL_FAKE"}`, the picked one kept as
    `asked`), so a flow that runs fake never shows a real provider.
 4. **Models.** `models` keeps the default and each agent's own model (so an agent's own Opus on an Anthropic flow stays
    Opus), and a start `model` sets all of them, as today. Models on another connection stay in the table; `pin` replaces
@@ -186,17 +202,27 @@ in for); another flow with a session connection is refused (400).
 
 ### 4.3 Each step on the connection
 
-`thread_models.pin(connection, m) -> model` is the last step of `Compiler._model`
-(`return models.effective(pin(connection, m))`) and so of every caller of `_model`: agent steps, the ladder's
-investigator, `_keelbot_fix`.
+Two different things, kept apart:
+
+- **`thread_models.pin(connection, m) -> model | SESSION`** is pure: it never raises and never asks. It is the last step
+  of `Compiler._model` and of the model table (`thread_models.shown_model`, so the table, the header and the stream show
+  the same model). Escalation and the stall ladder only **inspect** candidates with `connections.same()` and `pin`; an
+  inspection never causes a question.
+- **`Compiler._dispatch(model)`** is the one place a flow hands a model to a runner or a hook (4.4): it checks the
+  connection and builds the step's keys.
+
+`pin`:
 
 - legacy → `m` as it is (today's behaviour, today's `None` → fake);
 - `m` is on the connection (`same`) → used as it is (an agent's own Opus for the spec and Sonnet for the code stay, a
   stronger or cheaper model on the same connection stays);
 - on another connection → the connection's model; the step's `agent.started` says `pinned_from: "<label of m>"`;
 - `None` → the connection's model, never the fake model;
-- a **session** connection and a call that is not a session step (`SESSION_AGENTS`) and not covered by a switch (4.5)
-  → no model: `pin` raises `NeedsSwitch`, and the flow asks 4.5's question at that call.
+- a **session** connection → `SESSION` for every call that is not a session step (`SESSION_AGENTS`), unless an open
+  switch attempt covers this step (4.5a): then the attempt's target model.
+
+The model is never passed through `models.effective` in a non-legacy flow: whether a flow runs fake is decided once, at
+the start (4.8). `effective` stays for legacy flows and the callers outside flows.
 
 The paths that switch models today:
 
@@ -209,18 +235,44 @@ The paths that switch models today:
 
 ### 4.4 The connection is not there
 
-**One guard before every model call**: `Compiler._connection_guard(model)` runs in `compiler_agent.py` before the runner
-is called and in `_keelbot_fix` before the hook. It checks `ready(connection, ctx.keys)` (4.1).
+keel's nodes ask at most **one** question per node run, and a node that got its answer returns `goto step.id` and runs
+again from its top (`session_steps.py`, the doctor in `compiler_agent.py`): a second `interrupt` in the same run would be
+matched with the earlier answer on resume. The not-connected pause follows that rule.
 
-- **Not ready** → no model call. The flow pauses with a `failure` pause (never auto-answered: `run_mode.SAFETY`) at
-  that step: "Connection Anthropic is not connected: keel has no API key for it. Add it in Settings › Models & keys and
-  try again, or stop the flow." Choices: **try again** (the api's resume sends the keys of the connection as they are
-  now, so a key added meanwhile counts), **stop the flow**.
-- The ladder's investigator today swallows any error ("the ladder goes on without the proposal"); a not-ready
-  connection is re-raised there, so it pauses instead of being skipped.
-- The suite gate's **KeelBot fix** choice: on an API connection the hook gets the pinned model and only the
-  connection's keys (`keys` filtered to the connection); on a session connection the choice is not offered (KeelBot is
-  keel's own agent) and the gate says why.
+**`_dispatch(model)`** runs right before every model call of a flow: the runner call in `compiler_agent.py` (every agent
+step, a parallel call, the librarian repair, the marker re-ask, the ladder's investigator) and the hook call in
+`_keelbot_fix`. It does three things:
+
+1. `pin` gave `SESSION` with no switch → raises `NeedsSwitch`;
+2. `ready(connection, dispatch_keys(...))` fails → raises `NotConnected(why)`;
+3. else returns the model and its key bundle (4.1).
+
+`NotConnected` and `NeedsSwitch` derive from **`BaseException`**, like `CancelledError` and `GraphBubbleUp`, so the
+`except Exception` handlers on the way (the librarian repair, the marker re-ask, the ladder's investigator, the doctor's
+crash handler, `_keelbot_fix`) cannot swallow them and go on without the call. **One** handler, in the compiler's node
+wrapper (the function that runs every step kind), catches them:
+
+- **No answer was taken yet in this node run** (the compiler counts `_ask` calls per run: `ctx.asked_in_node == 0`):
+  the handler asks the pause now; it is this run's only question.
+- **An answer was taken already** (the suite gate's `keelbot_fix` choice was answered, then the KeelBot call is what
+  failed): the handler does not ask. It records `state.connection_wait = {step, why, kind}`, emits the note "KeelBot
+  could not run: connection X is not connected", and returns `goto step.id`. The node's next run begins with that
+  pause as its first and only question (a check at the top of the node wrapper, before the step's own code), so the
+  suite choice is not replayed and nothing earlier is called again.
+- In both cases the agent calls that finished before stay finished (`ctx.done_calls`, the doctor's existing rule:
+  "try again runs only the others").
+
+The pause:
+
+- `NotConnected` → a `failure` pause (never auto-answered: `run_mode.SAFETY`): "Connection Anthropic is not connected:
+  keel has no API key for it. Add it in Settings › Models & keys and try again, or stop the flow." Choices: **try
+  again** (`goto step.id`; the api's resume sends the connection's keys as they are now, so a key added meanwhile
+  counts), **stop the flow**.
+- `NeedsSwitch` → 4.5a's `connection` question.
+
+The suite gate offers `keelbot_fix` only when the connection is an API connection and ready when it asks; on a session
+connection it is not offered (KeelBot is keel's own agent) and the gate says why. A call that fails **at the provider**
+(wrong key, server down) is not `NotConnected`: it fails the step as today (the doctor), with no switch.
 
 **A connected session** (the flow is bound to one session id):
 
@@ -228,62 +280,109 @@ is called and in `_keelbot_fix` before the hook. It checks `ready(connection, ct
   `keel_session_open`; the hub's session id is `sha256(secret)[:16]`. After an **engine** restart the same MCP server
   opens again (its next call gets 404, as today) with the same secret, so it gets the **same id** and the flow goes on.
   When the person restarts **their client** (a new MCP server process), it is a new session with a new id: the old
-  flow keeps waiting for the old one (it is not "the same session"; the person moves it, below). An MCP server of an
-  older keel without a secret gets a random id as today.
-- **Hand-out** (`next_order`): a work order of a bound flow goes only to its session; a session never gets another
-  session's order, and the "the other one went quiet, take it over" rule stays only for legacy flows.
-- **Reports** (`keel_session_plan`, `_todo`, `_done`, through `_waiting_for`): a session that is not the flow's is
-  refused (409): "This flow runs on the connected session Claude Code (3f9c…), not on this one."
-- **Gone** (no sign of the flow's session for `GONE_S`, `is_gone` checks that session, not any session of the
-  project): today's Inbox card stays, with these choices: **keep waiting**; **move this flow to <client> (<folder>,
-  <id>)**, one per other connected session of the project (a person's answer; `state.connection` gets the new id and
-  a `switches` entry); **run this step on <API connection>** (4.5a); **stop**.
+  flow keeps waiting for the old one; the person moves it (4.5c). An MCP server of an older keel without a secret gets
+  a random id as today.
+- **Hand-out** (`next_order`): a work order of a bound flow goes only to its session; the "the other one went quiet,
+  take it over" rule stays only for legacy flows.
+- **Gone** (no sign of the flow's session for `GONE_S`; `is_gone` checks that session, not any session of the
+  project): the Inbox card offers **keep waiting**, **move this flow to <client> (<folder>, <id>)** per other connected
+  session of the project (4.5c), **run this step on <API connection>** per ready API connection (4.5a), **stop**.
 
-### 4.5 The two exceptions for a session flow
+### 4.5 Who may answer what (the trusted paths)
 
-Both are a new pause kind **`connection`**: in `run_mode.PERSON` (never answered by keel in any mode, like
-`final-review`), with `waiting.person: true` (the api's `requirePerson` refuses an answer from MCP or an agent). The
-answer must name its target: `payload.switch_to: "claude" | "local:gpu-box" | …` (or `"session:<id>"` for a move);
-an answer without it, or naming a connection that is not ready, is refused (400) and the question stays.
+Today a session's report and a person's answer reach the waiting session step the same way: `engine.resume(...,
+payload)`, and the step reads `payload.report` (`session_steps.run`). So anyone who can resume the flow could send a
+"report", and the gone card only changes how the wait looks. The new rules are checked **in the engine, at
+`_resume`, before** the answer is accepted, any key is taken, or the wait is ended (`session_service.ended`):
 
-**a) One step on an API connection** (the gone card's "run this step on …", and `NeedsSwitch` from 4.3).
+| Answer to a session wait | Who may send it | Checked |
+|---|---|---|
+| a work order's report (plan, build, fix) | only `session_service.report`, inside the engine | `_resume(..., via={"session": sid})` is an internal argument, not part of the HTTP body; `payload.report` and `payload.gone` from `POST /threads/{tid}/resume` are refused (400 "a report comes only through keel_session_plan / keel_session_done"); `sid` must be `state.connection.session` **now** (a report that arrives after a move is refused, 409); `_waiting_for` does the same check for `todo` |
+| **keep waiting**, **stop** | anyone who may answer the flow today (the Flow page, the Inbox, MCP `keel_answer`) | no target; the run mode may answer keep waiting (`auto`: a plain approve), never stop |
+| **run this step on <API connection>** (4.5a), **run the goldfish review on <API connection>** (4.5b), **move to <session>** (4.5c) | a **person** only | below |
 
-- Scope: exactly **one run of that step**. The engine records `data.session_switch = {step, to, by, at}` and
-  `connection.switches += [{step, to, by, at}]`; `pin` returns the target's model for that step run only; the next step
-  goes to the session again.
-- Keys: the api's resume that carries the answer adds the target's keys (`keysFor(target)`), and `keysForThread` adds
-  them while `data.session_switch` is set, so an engine restart in the middle of that step still has them. A saved key
-  works without an env key.
+A person-only answer:
+
+- The question is a `connection` pause: in `run_mode.PERSON` (keel never answers it, in any mode) with
+  `waiting.person: true`; on the session wait, the person-only choices are listed in `waiting.person_choices`.
+- The api sends `person: true` with a resume only from keel's own screens (the Flow page, the Inbox; Slack's `by:
+  slack:<who>`). An MCP caller is never a person here, **at any level, admin too**: a connected session or an agent must
+  not approve its own switch. The engine refuses a person-only choice without `person: true` (403 "only a person
+  chooses another connection for this flow; answer it in keel").
+- The answer is bound to the question: `question_id` must be the waiting one (as today), `payload.choice` must be one of
+  its choices, and `payload.switch_to` must be one of the targets **listed in that question** (`question.targets`, made
+  when it was asked: the ready API connections, or the other connected sessions). Anything else is refused (400) and
+  the question stays. The target is checked ready again (`ready`), and only then are its keys taken.
+- **cancel** / **keep waiting** need no target.
+
+#### 4.5a One step on an API connection
+
+- **The approval is a durable attempt.** On a valid answer, `_resume` writes it **before** launching the run, in a new
+  engine table `keel_thread_switches(tid, attempt, step, to, by, question, at, state)`: `attempt` is a new id,
+  `state` is `open`. This row, not the checkpoint, is the approval. The engine's `state()` shows the open attempt as
+  `connection.switch = {attempt, step, to}`.
+- **Keys of the attempt.** The resume that carries the answer brings the target's keys (the api adds
+  `keysFor(target)` because the answer names it). The engine keeps them apart, in `self.switch_keys[tid][attempt]`,
+  and `dispatch_keys` gives them only to calls of that step while the attempt is open. After a restart the api's
+  `keysForThread(tid)` asks the engine for the thread's live state (`engine.thread(tid)`, not the stored projection)
+  and adds `keysFor(connection.switch.to)` while a switch is open; so a restart right after the approval or in the
+  middle of the step still has them. A saved key works without an env key.
+- **Scope.** The attempt covers runs of that step **until it leaves the step**: a retry at the same step (the doctor's
+  try again, a not-connected try again) stays in the attempt. When the step returns a `goto` to another step, the flow
+  stops, or it fails, the attempt is closed (`state: done | stopped`), the engine drops its keys, and the next step goes
+  to the session again.
+- **Rewind** closes every open attempt of the thread (`state: rewound`) before it relaunches. An old checkpoint's data
+  never opens an attempt (today's `data.session_harness` flag goes; `session_steps.run` asks the table), so a later
+  visit to that step, after a rewind or a loop back, waits for the session again and needs a fresh approval.
 - The step line says "ran on Anthropic · sonnet (you chose it; this flow runs on Connected session · Claude Code)".
 
-**b) The goldfish review of a session flow** (the plan gate's **Goldfish** choice). A goldfish must not have seen the
-plan, and the session wrote it, so the review runs keel's own agents on an API connection, only after the person says
-so:
+#### 4.5b The goldfish review of a session flow
 
-- The Goldfish choice then asks the `connection` question: "The goldfish review runs keel's own agents. Run it on
-  <connection> (your API key)?", one option per ready API connection, and **cancel**. With none ready the choice is not
-  offered and the gate says why.
-- The child flow gets `connection = target` and **only the target's keys** (`start_child` filters the parent's keys to
-  the child's connection; the api's resume with the answer supplies them, as in a). The child's own resumes use its own
-  `state.connection` (`keysForThread(child)`).
+A goldfish must not have seen the plan, and the session wrote it, so the review runs keel's own agents on an API
+connection, only after the person says so:
+
+- The plan gate's **Goldfish** choice then asks the `connection` question: "The goldfish review runs keel's own agents.
+  Run it on <connection> (your API key)?", one target per ready API connection, and **cancel**. With none ready the
+  choice is not offered and the gate says why.
+- On a valid answer the child flow is started with `connection = target` (an explicit pin: 4.8 never replaces it) and
+  **only the target's keys** (`start_child` filters to `dispatch_keys(target)`; the resume with the answer brought
+  them). The child's own resumes and restarts use its own `state.connection` (`keysForThread(child)`). The parent
+  opens no attempt and keeps no target keys.
 - **cancel** → back to the plan gate, nothing started. The parent's next step (build) goes to the session as before.
-- In `auto` mode the plan gate does not pick Goldfish by itself; if a person picks it, the `connection` question
-  waits for the person like any `PERSON` pause.
+- In `auto` mode the plan gate does not pick Goldfish by itself; a picked Goldfish's `connection` question waits for the
+  person like any `PERSON` pause.
+
+#### 4.5c Move the flow to another session
+
+- Targets: the other connected sessions of the same project. On a valid answer `state.connection.session` becomes the
+  new id (`connection.moves += [{from, to, by, at}]`), the old work order is handed to the new session, and a report
+  from the old one is refused from then on.
 
 ### 4.6 Flows a flow starts
 
 `start_child` (goldfish review, a hunt's fix flow, `escalate_to feature`) gives the child the parent's `connection`
-(an API parent: the child is pinned to it, which fixes the API side of #212), with the keys filtered to it. A session
-parent: only 4.5b; the other children of a harness flow (none start today) would ask 4.5's question. A legacy parent:
-4.1.
+as it is (an API parent: the child is pinned to it, which fixes the API side of #212), with `dispatch_keys` of it. A
+session parent: only 4.5b. A legacy parent: 4.1. A child's connection is never resolved again from settings or
+`KEEL_FAKE` (4.8).
 
 ### 4.7 Showing it
 
 - **Flow page header**: "Runs on: Anthropic · sonnet", "Runs on: Connected session · Claude Code (3f9c…)", "Runs on:
   Fake model (KEEL_FAKE=1)", or the legacy line.
 - **Flow stream / step line**: each `agent.started` shows its connection and model: "explorer · Anthropic · opus"; a
-  pinned step adds "(its own model codex · gpt-5.5 is on another connection)"; a switch says who chose it.
+  pinned step adds "(its own model codex · gpt-5.5 is on another connection)"; a switch or a move says who chose it.
+- **Model table** (`thread_models.view`): each step's model is `pin(connection, shown_model(...))`, with `pinned_from`.
 - **MCP**: `keel_status` and `keel_flows` add `connection: <label>`.
+
+### 4.8 The fake model: decided once, at the start
+
+- `KEEL_FAKE=1` is read **once**, in `Engine.start_thread` of a **top-level** flow (no `parent`): when it is set, the
+  flow's connection becomes `{"kind": "api", "provider": "fake", "why": "KEEL_FAKE", "asked": <the picked one>}`.
+- From then on the connection decides, not the flag: dispatch uses `pin` without `models.effective`, so a real flow
+  restored while the flag is on still runs real, and a fake flow restored without it still runs fake.
+- A child never reads the flag: it gets the parent's connection or, for 4.5b, the person's target.
+- The api's `refuseFake` checks the connection (4.2); a `fake` connection the engine made from `KEEL_FAKE` is shown as
+  such on the header, never as the provider that was asked.
 
 ## 5. Tests
 
@@ -298,31 +397,46 @@ Engine (`tests/test_flow_connection.py`, real providers with a recording runner 
 4. **not connected**: no key for the flow's provider → the first agent step pauses (`failure`, also in `auto` mode),
    no runner call; try again after the key comes with the resume → runs.
 5. **tokenless Copilot**: `copilot_login: machine`, no token → ready, runs; without it → not connected.
-6. **two local servers**: the flow on `local:gpu-box` → a model of `laptop/…` is pinned to gpu-box's model; gpu-box
-   removed from the config on resume → not connected, never `laptop`.
-7. **cheaper / stronger / final review / deep check on another provider**: not used; the cap pauses.
+6. **two local servers**: the flow on `local:gpu-box` → a model of `laptop/…` is pinned to gpu-box's model, and the
+   runner's `keys["local"]` holds **only** gpu-box's config; gpu-box removed from the config on resume → not connected,
+   never `laptop`; a flow started with a bare id while only gpu-box existed, then a second server added → still
+   `gpu-box/<model>` with only gpu-box's config; a contributed key named `local` is dropped.
+7. **cheaper / stronger / final review / deep check on another provider**: not used; the cap pauses; inspecting a
+   stronger candidate on another connection asks nothing.
 8. **a per-flow pick of another provider** is refused.
-9. **no model** → the connection's model, never fake; `KEEL_FAKE=1` → the connection is `fake (KEEL_FAKE)`.
-10. **ladder investigator and KeelBot fix**: both get the pinned model and only the connection's keys; not ready →
-    pause, not skipped.
-11. **API child flow**: the plan gate's goldfish on an API flow runs on the parent's connection with only its keys.
-12. **session flow, goldfish**: Goldfish asks the `connection` question; `auto` mode does not answer it; an MCP/agent
-    answer is refused; cancel starts nothing; an answer naming `claude` with a saved key and no env key starts the child
-    on `claude` with only that key; the parent's next step goes to the session.
-13. **session flow, one-step switch**: the gone card's "run this step on claude" runs that step only on claude; the next
-    step goes to the session; an engine restart in the middle keeps the key.
-14. **a connected MCP session**: plan and build go to the bound session, no runner call; **two sessions in one
-    project**: the second session never gets the order and its report is refused (409); the bound session re-opens
-    after an engine restart with the same secret → same id, the flow continues; a new MCP process (new id) → the flow
-    waits, the gone card offers "move to" it; a move is a person's answer.
-15. **legacy and omitted**: an old flow loads as `legacy`, keeps its per-agent models and today's keys; a new
+9. **no model** → the connection's model, never fake.
+10. **fake decided at the start**: `KEEL_FAKE=1` at a top-level start → `fake (KEEL_FAKE)`; a real flow restarted with
+    the flag on → its runner calls stay real; a fake flow restarted without it stays fake; a goldfish child targeted at
+    `claude` under the flag runs on `claude`; an inherited child keeps the parent's pin.
+11. **every call site pauses**: the guard fails in (a) an agent step's first call, (b) the librarian repair, (c) the
+    marker re-ask, (d) the ladder's investigator, (e) the KeelBot fix after the suite gate's answer → each ends in one
+    not-connected pause, no runner or hook call, none of them is skipped; in (e) the suite question is not answered
+    again by the old answer, and the agents that finished before are not run again.
+12. **API child flow**: the plan gate's goldfish on an API flow runs on the parent's connection with only its keys.
+13. **session flow, goldfish**: Goldfish asks the `connection` question; `auto` mode does not answer it; an answer from
+    MCP (write and admin level) is refused (403); a target not in the question is refused (400); cancel starts nothing;
+    an answer naming `claude` with a saved key and no env key starts the child on `claude` with only that key; the
+    parent keeps no target keys; the parent's next step goes to the session.
+14. **session flow, one-step switch**: "run this step on claude" by a person runs that step only on claude; the same
+    answer from MCP is refused; in `auto` mode the wait is answered only with keep waiting; an engine restart right
+    after the approval and another in the middle of the step both keep the attempt and its key; a doctor retry at the
+    same step stays in the attempt; the next step goes to the session; a rewind to before the step, and a later loop
+    back to it, both wait for the session again and need a new approval.
+15. **a connected MCP session**: plan and build go to the bound session, no runner call; **two sessions in one
+    project**: the second session never gets the order and its report is refused (409); a `payload.report` sent to
+    `POST /threads/{tid}/resume` is refused (400); the bound session re-opens after an engine restart with the same
+    secret → same id, the flow continues; a new MCP process (new id) → the flow waits, the gone card offers "move to"
+    it; after a person's move, a report from the old session is refused.
+16. **legacy and omitted**: an old flow loads as `legacy`, keeps its per-agent models and today's keys; a new
     `start_thread` without `connection` derives the default's provider, without a default is refused; `kind: legacy`
     in a start is refused; a child of a legacy parent gets an API connection.
+17. **model table**: `thread_models.view` shows the pinned model with `pinned_from`, the same as `agent.started`.
 
 api (Kotlin): `buildStart` with `connection` (ready / not ready → 409 / a start `model` that disagrees → 400 / cheaper
 on another connection refused / fake connection without consent refused / keys of the connection only / Copilot
 machine login / a local server), a session start (other project, not connected, wrong flow), `keysForThread` for
-api, session (+ a switch) and legacy, `requirePerson` on a `connection` pause; the shared `onConnection` table. MCP:
+api, session (+ an open switch, read from the engine's live state) and legacy, `person: true` only from keel's own
+screens (never MCP, any level), contributed keys cannot set a connection key name; the shared `onConnection` table. MCP:
 `keel_start_flow(connection=…)` refused and accepted, `"session"` resolves to its own session, the session secret
 re-open. Web: the Run with field for every flow, a picked session that disconnects stays picked and blocks Start, the
 Flow page header, the step line (`StartFlow`, `FlowPage` tests). A browser check of the Start drawer and the Flow page
@@ -332,8 +446,8 @@ Flow page header, the step line (`StartFlow`, `FlowPage` tests). A browser check
 
 | Part | What | Who |
 |---|---|---|
-| A | engine: `connection` in the start body and state, identity + readiness (`models/connection.py`), `pin`, the guard, legacy/omitted rules, cap/escalation/final review/per-flow pick, session binding (hand-out, reports, stable id, gone card), the `connection` pause and both exceptions, child flows, tests 1–15 | Starmind |
-| B | api (Kotlin + api-py): `connection` in the start request, the order in 4.2, `ready`/`onConnection`, keys of the connection only (+ switches), session start checks, `requirePerson`; MCP `keel_start_flow`/`keel_flows`/`keel_status`, the session secret | Forge or Blaze, after A's engine contract is in the branch |
+| A | engine: `connection` in the start body and state, identity + readiness + `dispatch_keys` (`models/connection.py`), `pin`, `_dispatch` and the node wrapper's one pause, legacy/omitted rules, fake at the start, cap/escalation/final review/per-flow pick, session binding (hand-out, reports only from inside the engine, stable id, gone card, move), the `connection` pause, `keel_thread_switches`, child flows, the model table, tests 1–17 | Starmind |
+| B | api (Kotlin + api-py): `connection` in the start request, the order in 4.2, `ready`/`onConnection`, keys of the connection only (+ an open switch), contributed-key precedence, session start checks, `person: true` from keel's screens only; MCP `keel_start_flow`/`keel_flows`/`keel_status`, the session secret | Forge or Blaze, after A's engine contract is in the branch |
 | C | web: Run with for every flow (sessions by name, kept when disconnected), Flow page header, step line, the `connection` question in the Inbox; browser check | Pixel or Dash, after B |
 
 One branch, one PR, `Closes #267`. Docs: `docs/GUIDE.md` (Start a flow), `docs/HARNESS_MODE.md` (connected session).
@@ -345,7 +459,9 @@ One branch, one PR, `Closes #267`. Docs: `docs/GUIDE.md` (Start a flow), `docs/H
 2. Agents with their own model on another connection run on the connection's model (4.3). The other way is to refuse
    the start until the person changes those agents. Plan: run on the connection's model and say so.
 
-## 8. Round 1 review (STU-177) and what changed
+## 8. Review rounds and what changed
+
+Round 1 (STU-177, commit f450fc03):
 
 | # | Finding | Where it is answered |
 |---|---|---|
@@ -356,3 +472,14 @@ One branch, one PR, `Closes #267`. Docs: `docs/GUIDE.md` (Start a flow), `docs/H
 | 5 | KeelBot fix and the ladder investigator | 2, 4.3, 4.4 (one guard, re-raise in the ladder, KeelBot fix keys/model, not on a session), test 10, runner/hook assertions |
 | 6 | start precedence, cheaper, forced fake | 4.2 (order 1–7, `model` vs `connection`, fake on the connection, `KEEL_FAKE` resolved at start), test 9 |
 | 7 | §2 corrections | 2 (deep check; missing model vs missing key) |
+
+Round 2 (STU-178, commit d683b705):
+
+| # | Finding | Where it is answered |
+|---|---|---|
+| 1 | bound session and person approval at the resume boundary | 4.5 (the table: reports only through `session_service.report` with an internal `via`, `payload.report` refused on the HTTP resume, the session checked against the connection **now**; person-only choices with `person: true` from keel's screens only, bound to the question's id, choice and listed targets, checked before keys are taken or the wait ends; keep waiting / stop / cancel without a target), 4.5c, tests 13–15 |
+| 2 | durable one-step approval, keys per attempt, rewind | 4.5a (`keel_thread_switches` written in `_resume` before the launch, attempt keys kept apart, the api reads the engine's live state after a restart, scope until the step is left, rewind closes attempts, old checkpoint data never opens one), test 14 |
+| 3 | forced fake decided at the start, kept to dispatch | 4.3 (no `effective` in non-legacy flows), 4.6, 4.8, test 10 |
+| 4 | the pause reachable at every call site, one question per node run | 4.3 (`pin` pure, inspection apart from dispatch), 4.4 (`_dispatch`, `BaseException` errors, one handler in the node wrapper, `connection_wait` for a node that already took an answer), test 11 |
+| 5 | the exact local config | 4.1 "Local models" (canonical ids at the start, `dispatch_keys` with only the selected server, the guard checks the runner's bundle, contributed keys cannot set connection key names), test 6 |
+| 6 | the model table | 4.7, test 17 |
