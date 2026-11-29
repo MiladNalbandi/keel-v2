@@ -1,3 +1,3 @@
 """keel v2 api in Python."""
 
-__version__ = "0.41.4"
+__version__ = "0.42.0"

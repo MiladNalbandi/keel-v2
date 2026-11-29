@@ -873,6 +873,10 @@ def create_app(bus: EventBus | None = None, *, resume_running: bool = True) -> F
         a = ActionInput(root=root, phase="none", title=f"{name} (MCP)", ac=None, acs=[], fake=False, flow="mcp", project=pid,
                         settings=dict(body.get("settings") or {}), params=args)
         r = await run_action(name, a)
+        # #266 a read action may leave History lines (gate_check: keel-gate's verdict for keel's Claude Code mod)
+        hist = getattr(request.app.state, "safety_history", None)
+        for line in (r.update or {}).get("history") or [] if hist is not None else []:
+            hist.add(pid, line)
         # a check's output matters at its end; a CI report starts with its table (0.18.65)
         detail = (r.detail or "")[:12000] if name in ("ci_pipeline", "ci_report") else (r.detail or "")[-6000:]
         return {"ok": r.ok, "note": r.note, "detail": detail}

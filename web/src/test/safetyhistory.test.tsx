@@ -69,6 +69,33 @@ describe("Safety & History › History", () => {
     await waitFor(() => expect(screen.queryByText("git push origin main")).not.toBeInTheDocument());
   });
 
+  it("#266 shows the calls keel-gate judged for Claude Code (keel's mod) under its name, an asked one as asked", async () => {
+    const asked = serve();
+    LINES.unshift(
+      { seq: 6, at: "2026-11-09T10:06:00Z", thread: undefined, source: "client", agent: "Claude Code", kind: "tool", tool: "Bash",
+        text: "git push origin main", action: "ask", ok: true, tier: "T2", rule: "builtin.git-push", rules: "safety-only",
+        reason: "keel-gate T2: It publishes commits to the server." },
+      { seq: 5, at: "2026-11-09T10:05:00Z", thread: undefined, source: "client", agent: "Claude Code", kind: "tool", tool: "Bash",
+        text: "rm -rf ~", action: "deny", ok: false, tier: "T3", rule: "builtin.rm-root", rules: "safety-only",
+        reason: "It deletes the whole system or home folder." });
+    try {
+      location.hash = "#/rules/history";
+      render(<App />);
+      const group = await screen.findByRole("region", { name: "Claude Code" });
+      expect(within(group).getByText("Claude Code", { selector: "b" })).toBeInTheDocument();
+      const push = within(group).getByText("git push origin main").closest("li") as HTMLElement;
+      expect(within(push).getByText("asked you")).toBeInTheDocument();
+      const rm = within(group).getByText("rm -rf ~").closest("li") as HTMLElement;
+      expect(within(rm).getByText("blocked")).toBeInTheDocument();
+      expect(within(group).queryByText("Flow")).not.toBeInTheDocument();
+      const user = userEvent.setup();
+      await user.selectOptions(screen.getByLabelText(/Decision/), "ask");
+      await waitFor(() => expect(asked.some((p) => p.get("action") === "ask")).toBe(true));
+    } finally {
+      LINES.splice(0, 2);
+    }
+  });
+
   it("says loudly when a line of the record was changed", async () => {
     serve({ ok: false, text: "line 3 was changed after it was written" });
     location.hash = "#/rules/history";
