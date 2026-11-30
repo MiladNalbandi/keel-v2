@@ -49,7 +49,7 @@ class McpRouteLevelsApiTest : ApiTest() {
             "POST /api/projects/p/flows", "POST /api/projects/p/doctor/workspace/exclude", "POST /api/threads/t/stop",
             "POST /api/threads/t/resume", "POST /api/threads/t/mode", "POST /api/threads/t/rules", "POST /api/threads/t/models", "POST /api/threads/t/rewind",
             "POST /api/threads/t/sync", "PUT /api/threads/t/document", "POST /api/inbox/t/act", "POST /api/projects/p/docs/history/restore",
-            "POST /api/projects/p/keel-state/close", "POST /api/projects/p/plugins/ask", "POST /api/projects/p/agents",
+            "POST /api/projects/p/keel-state/close", "POST /api/projects/p/plugins/ask", "POST /api/plugins/asks/q/take", "POST /api/plugins/asks/q/close", "POST /api/projects/p/agents",
             "PUT /api/projects/p/agents/a", "POST /api/projects/p/workflows/import", "POST /api/projects/p/rules/packs",
             "POST /api/projects/p/skills/import", "POST /api/projects/p/skills/market/install", "PUT /api/projects/p/skills/s",
             "POST /api/projects/p/stacks/save", "POST /api/projects/p/stacks/market/install", "PUT /api/projects/p/stacks/s/off",

@@ -101,7 +101,7 @@ def test_its_old_routes_and_plugin_asks_reach_the_same_broker(client):
     assert [x["id"] for x in client.get("/approvals").json()] == [q["id"]]
     assert [x["id"] for x in client.get("/helper/permissions").json()] == [q["id"]]
     assert client.post(f"/helper/permissions/{q['id']}", json={"decision": "once"}).status_code == 200
-    assert client.get(f"/plugins/ask/{q['id']}").json() == {"id": q["id"], "decision": "allow", "why": ""}
+    assert client.get(f"/plugins/ask/{q['id']}").json() == {"id": q["id"], "decision": "allow", "why": "", "status": "approved"}
     types = [e["type"] for e in client.bus.recent]
     assert types == ["approval.asked", "helper.permission", "helper.permission.answered", "approval.answered"]
 

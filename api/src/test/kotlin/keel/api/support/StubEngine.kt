@@ -101,6 +101,9 @@ class StubEngine private constructor(private val server: HttpServer) {
 
     /** KeelBot's commands waiting for the person (GET /helper/permissions); a test adds them. */
     val helperQuestions = CopyOnWriteArrayList<Map<String, Any?>>()
+    /** #221 keel2 mcp's questions so far (POST /plugins/ask), and what the engine's close answers (another asker left: false). */
+    val pluginAsks = java.util.concurrent.atomic.AtomicLong(0)
+    @Volatile var pluginAskCloses: Boolean = true
     /** What GET /evals answers (tests change it). */
     @Volatile var evalSets: List<Map<String, Any?>> = listOf(mapOf("name" to "tiny", "description" to "a tiny eval", "project" to "project",
         "problems" to emptyList<Any>(), "cases" to listOf(mapOf("id" to "one", "title" to "Rank players", "workflow" to "feature",
@@ -217,7 +220,11 @@ class StubEngine private constructor(private val server: HttpServer) {
             "columns" to listOf("n"), "rows" to listOf(listOf(1)), "count" to 1, "changed" to 2, "done" to (body?.path("confirm")?.asBoolean() == true))
         path.startsWith("/plugins/git/") -> 200 to mapOf("op" to path.removePrefix("/plugins/git/"), "branch" to "feat/x", "sha" to "abc1234def",
             "subject" to "s", "files" to listOf("a"))
-        path == "/plugins/ask" -> 200 to mapOf("id" to "p_000000000001", "session" to "mcp", "title" to body?.path("title")?.asText())
+        // keel2 mcp's question (engine approvals.ask_person): a new id each time, with the call's key when it has one
+        path == "/plugins/ask" -> 200 to (mapOf("id" to "p_%012x".format(pluginAsks.incrementAndGet()), "kind" to "plugin", "source" to "mcp",
+            "session" to "mcp", "project" to body?.path("project")?.asText(), "title" to body?.path("title")?.asText(),
+            "command" to body?.path("command")?.asText()) + (body?.path("key")?.takeIf { it.isTextual }?.let { mapOf("key" to it.asText()) } ?: emptyMap()))
+        path.matches(Regex("/plugins/ask/[^/]+/close")) -> 200 to mapOf("closed" to pluginAskCloses)
         path.startsWith("/plugins/ask/") -> 200 to mapOf("id" to path.substringAfterLast("/"), "decision" to "allow", "why" to "")
         path == "/providers/models" -> 200 to mapOf(
             "fake" to listOf(mapOf("id" to "fake", "label" to "Fake model")),

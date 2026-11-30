@@ -1,9 +1,11 @@
 package keel.api.plugins
 
+import keel.api.mcp.McpTokens
 import keel.api.support.ApiTest
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 
 /** v0.11.0 the CI/CD plugin (plugins/ci, moved from keel's api tests): its pipelines, its own fix workflow (listed only
@@ -11,6 +13,32 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
  *  the setting says so). */
 class CiApiTest : ApiTest() {
     @Autowired lateinit var ci: CiService
+    @Autowired lateinit var tokens: McpTokens
+
+    /** A call of keel2 mcp at a level (its token, through the real McpLevelGuard). */
+    private fun mcpGet(url: String, level: String) = mvc.perform(MockMvcRequestBuilders.get(url)
+        .header("X-Keel-Via", "mcp").header("X-Keel-Client", "test").header("X-Keel-Tool", "keel_ci_rerun")
+        .header("X-Keel-Mcp-Token", tokens.tokenFor(level)))
+
+    @Test
+    fun `keel_ci_rerun's precheck reads only whether a GitHub token is set, at the write level`() {
+        // #222 the CI part's own route says set: true or false, and nothing else (no hint, login, scopes or host)
+        val (pid, _) = newProject("ci-github")
+        mcpGet("/api/projects/$pid/ci/github", "write").andExpect(status().isConflict)          // the plugin is off
+        put("/api/projects/$pid/plugins/ci", mapOf("enabled" to true)).andExpect(status().isOk)
+        val before = get("/api/github").json()["from"].asText(null)
+        if (before == null) {
+            assertThat(mcpGet("/api/projects/$pid/ci/github", "write").andExpect(status().isOk).json()["set"].asBoolean()).isFalse
+        }
+        put("/api/secrets/GITHUB_REPO_TOKEN", mapOf("value" to "ghp_cigithubprecheck1234567890")).andExpect(status().isOk)
+        try {
+            val got = mcpGet("/api/projects/$pid/ci/github", "write").andExpect(status().isOk)
+            assertThat(got.json().toString()).isEqualTo("""{"set":true}""")
+            mcpGet("/api/projects/$pid/ci/github", "read").andExpect(status().isOk)
+        } finally {
+            if (before != "keel") delete("/api/secrets/GITHUB_REPO_TOKEN")
+        }
+    }
 
     @Test
     fun `the pipelines and the fix workflow come with the plugin`() {

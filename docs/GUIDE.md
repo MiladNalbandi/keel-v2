@@ -1442,7 +1442,12 @@ app). The model reads that answer, so it could send the token back by itself; fo
 pushes, stops, a model change, a data change, a pull request) the token alone does nothing: you approve the question
 in keel's Inbox, then the client calls the tool again with `confirm: "<token>"`. For the other kinds the token works
 when you say yes in the chat (within 5 minutes, once, for that call only), and an approval in the Inbox counts too.
-`KEEL_MCP_CONFIRM=token` lets the token alone confirm every kind again. If keel cannot put the question in its Inbox,
+`KEEL_MCP_CONFIRM=token` lets the token alone confirm the other kinds again. The part tools (commit, push, pull
+request, CI rerun, database change) show no form: they always ask in keel's Inbox, also under `--yes` and with
+`KEEL_MCP_CONFIRM=token`. One card per call: once you allowed it, that call runs once, also when the agent calls again
+without the token (your allow is the OK); a card nobody answered ends after 10 minutes. When a call cannot work (an
+unknown chat, a flow that can still be resumed, a link keel cannot fetch, a name no catalog lists …) keel says why and
+asks you nothing. If keel cannot put the question in its Inbox,
 a dangerous kind is not done: do it in keel's dashboard. **Danger:** `keel2 mcp --yes` skips every question: the
 model's acting tools then run with no question to you. `--allow keel_status,keel_approve_gate` keeps only those tools.
 `keel_start_flow` answers at once with the flow's thread id, its status (starting, running or waiting) and how to

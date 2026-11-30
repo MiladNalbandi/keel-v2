@@ -2365,7 +2365,18 @@ keel's key signs them); `keel-plugin index` builds the `stacks` list.
 - **Engine actions**: `action_docs.ACTION_LEVELS` gives an action its level (read: audit, trace, arch, reports …; write: verify_release, verify_coverage, verify_fast, verify_deps, verify_lint, lint_run, knowledge_check, memory_check, push_check, pr; admin: arch_set, open_pr); every other action is `flow-only`. `POST /api/projects/{pid}/actions/{name} { args }` → engine `POST /projects/{pid}/actions/{name} { root, args, settings }` → `{ ok, note, detail }` (404 unknown, 409 flow-only).
 - **Confirm**: `keel_git_push`, `keel_db_change`, `keel_delete_run`, `keel_stop_flow`, `keel_remove_project`, `keel_edit_workflow` and `keel_restore_doc` ask the person through the client (MCP elicitation, `{ confirm: bool }`); a client without elicitation gets a one-time token and, 0.18.64, a question in keel's Inbox (below: "A client without
 forms: you confirm in keel's Inbox"); `--yes` skips the question (danger: the model's acting tools then run with no
-question to the person). The plugins' "ask in keel's Inbox" stays as a second check.
+question to the person). #227 (docs/plans/mcp-fewer-oks.md 3.3): the part tools `keel_git_commit`, `keel_git_push`,
+`keel_pr_create`, `keel_ci_rerun` and `keel_db_change` have no inner ask any more; they are out of band
+(`mcp_confirm.OUT_OF_BAND`) and keep their Inbox card under `--yes` and instead of a form (`INBOX_EVEN_WITH_YES`). Each
+returns a token at once and runs only after the person's allow, taken once on the api's row (`POST
+/api/plugins/asks/{qid}/take`, #221). They show no form (Inbox only), also with `KEEL_MCP_CONFIRM=token`: the token
+alone never runs them in any mode. An allowed card nobody used yet also runs a repeat of the same call that brings no
+token (plan 3.1: the card is the OK; `/plugins/ask` answers `answered` + allow, then `take`). A waiting card ends 10
+minutes after it was asked: the engine ends it when it lists (`GET /approvals`), polls or takes an answer, and an
+answer after that is refused (404), so it can never be taken. A card's text (e.g. `keel_db_change`'s "change N
+row(s)", from the dry run) is from when it was made. A part needs `PartServer.prechecks` (keel with part A) to run
+these tools: on an older keel they refuse, never run ungated. The gateway's write tools still ask inside the tool
+(left out of part A).
 - **Audit**: every non-GET request from the MCP server carries `X-Keel-Via: mcp`, `X-Keel-Client: <the client's name>` and `X-Keel-Tool: <tool>`. The api (`mcp/McpAudit.kt`) records each as an event `mcp.call { via, client, tool, method, path, ok, status }` on the project (and thread); the web timeline shows "via MCP · <client>: <tool>". Reads are not recorded.
 - No tool calls keel's login, key or connection-secret routes; `repo/file` and `repo/raw` already refuse secret files (`.env`, keys, certificates; `RepoService.safePath`).
 
@@ -3299,7 +3310,8 @@ The field report's bugs 12 and 13 (`docs/plans/field-report-clarify.md`).
   when keel cannot ask in its Inbox (no project, no write level) the answer is `… keel could not put the question in
   its Inbox (…), so nothing was done … they confirm it in keel's dashboard` with no token. The other kinds act on the
   token (the Inbox's approval counts too; a denial there wins). `KEEL_MCP_CONFIRM=token`: the token alone confirms
-  every kind (as before).
+  every kind (as before), except the part tools of `mcp_confirm.INBOX_EVEN_WITH_YES` (keel_git_commit, keel_git_push,
+  keel_pr_create, keel_ci_rerun, keel_db_change), which keep their Inbox card in every mode.
 
 ## keel 0.18.64: a spec handed over is kept, spec numbers, keel v1's leftover state (fix/spec-seed-v1-state)
 

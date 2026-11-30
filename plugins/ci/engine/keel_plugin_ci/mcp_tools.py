@@ -1,12 +1,11 @@
 """The CI/CD plugin's tools in keel's own MCP server (keel2 mcp, keel_engine/mcp_server.py): through keel's api, under
-keel's rules; the re-run waits for the person's answer in keel's Inbox."""
+keel's rules. The re-run is out of band (keel_engine/mcp_confirm.py): the call returns a token at once and runs after the
+person's OK in keel's Inbox (#227)."""
 
 from __future__ import annotations
 
-import time
-
 from mcp.server.fastmcp import Context
-from keel_engine.mcp_server import KeelApi, _ask_person, _plugin_on, _project, inbox_refusal
+from keel_engine.mcp_server import ApiError, KeelApi, _plugin_on, _project, refusal
 
 
 def ci_runs(api: KeelApi, project: str | None = None, branch: str | None = None) -> str:
@@ -30,26 +29,49 @@ def ci_failure(api: KeelApi, project: str | None = None, run_id: int | None = No
     return failure_text(api.get(f"/projects/{pid}/ci/runs/{int(run_id)}"))
 
 
-def ci_rerun(api: KeelApi, run_id: int, project: str | None = None, sleep=time.sleep) -> str:
+def ci_rerun(api: KeelApi, run_id: int, project: str | None = None) -> str:
+    """The re-run itself: act(confirm=True) ran it after the person's OK in keel's Inbox."""
     pid = _project(api, project)["id"]
     _plugin_on(api, pid, "ci")
-    ok, why = _ask_person(api, pid, f"Claude Code: run the failed jobs of run #{int(run_id)} again?", f"gh run rerun {int(run_id)} --failed", sleep)
-    if not ok:
-        return inbox_refusal(why)
     api.post(f"/projects/{pid}/ci/runs/{int(run_id)}/rerun", {})
     return f"The failed jobs of run #{int(run_id)} run again."
 
 
 
+def ci_precheck(api: KeelApi, run_id: int, project: str | None = None) -> str | dict | None:
+    """#222 why a re-run cannot work, before keel asks anyone: the plugin is off, or keel has no GitHub token."""
+    pid = (_project(api, project) or {}).get("id")
+    off = refusal(_plugin_on, api, pid, "ci")
+    if off:
+        return off
+    try:
+        # the CI part's own route (only set: true | false) works at --write; /api/github stays admin
+        github = api.get(f"/projects/{pid}/ci/github") or {}
+    except ApiError:            # a keel api before this route cannot tell: it asks as before
+        github = {}
+    if not github.get("set", True):
+        return "keel has no GitHub token (Settings › Connections › GitHub)."
+    return {"what": f"run the failed jobs of run #{int(run_id)} again", "command": f"gh run rerun {int(run_id)} --failed"}
+
+
+TOO_OLD = ("keel: this keel cannot ask the person in its Inbox before it lets a tool {what}, so nothing was done. "
+           "Update keel to the version of this plugin.")
+
+
 def _acting(srv, guard):
     """keel's way to run an acting tool (keel 0.16.1: who acts, and with `confirm` the person's OK through the client
-    first; PartServer.act in keel_engine/mcp_server.py). A keel before 0.16.1 has none: then the tool runs as it did."""
+    first; PartServer.act in keel_engine/mcp_server.py). #227 this tool's own ask is gone: its gate is keel's Inbox card
+    (docs/plans/mcp-fewer-oks.md part A, PartServer.prechecks). A keel without it (no act, or one before part A) would
+    run it without the person's OK under --yes, so the tool refuses there; it never runs ungated."""
     act = getattr(srv, "act", None)
+    part_a = act is not None and bool(getattr(srv, "prechecks", False))
 
-    async def run(ctx, name: str, what: str, fn, *a, confirm: bool = False, **kw) -> str:
-        if act is None:
-            return guard(fn, *a, **kw)
-        return await act(ctx, name, what, fn, *a, confirm=confirm, **kw)
+    async def run(ctx, name: str, what: str, fn, *a, confirm: bool = False, precheck=None, **kw) -> str:
+        if not part_a:
+            if confirm or act is None:
+                return TOO_OLD.format(what=what)
+            return await act(ctx, name, what, fn, *a, **kw)
+        return await act(ctx, name, what, fn, *a, confirm=confirm, precheck=precheck, **kw)
 
     return run
 
@@ -78,4 +100,5 @@ def register(srv, api: KeelApi, guard, write: bool) -> None:
     @srv.tool(annotations=rw, structured_output=False)
     async def keel_ci_rerun(run_id: int, project: str | None = None, ctx: Context | None = None) -> str:
         """CI/CD plugin: run the failed jobs of a pipeline again, after the person's OK in keel's Inbox."""
-        return await act(ctx, "keel_ci_rerun", "rerun the pipeline", ci_rerun, api, run_id, project)
+        return await act(ctx, "keel_ci_rerun", "rerun the pipeline", ci_rerun, api, run_id, project, confirm=True,
+                         precheck=ci_precheck)
