@@ -47,6 +47,7 @@ KEEP_DECIDED = 200          # answers kept for asked() until the asker reads the
 MCP_SESSION = "mcp"         # keel2 mcp --write's questions (Claude Code): no KeelBot chat behind them
 MCP_TTL = 600               # #221 a keel2 mcp question nobody answered ends after this (mcp_confirm.INBOX_TTL)
 MCP_TIMEOUT_WHY = "Nobody answered in keel's Inbox in 10 minutes."
+ENDED_WHY = "This question ended: it was answered already, its time ended, or its command ended."
 MCP_GONE_WHY = "Every MCP server that asked this ended, so the question ended unanswered."
 
 # called once when a question ends: (question, the person's word or "" when nobody answered, the answer)
@@ -135,15 +136,19 @@ class Approvals:
     # ---- answering -----------------------------------------------------------------------------------------------
 
     def answer(self, qid: str, decision: str, why: str = "") -> dict:
-        """The person's answer: once | always | deny (with a reason). What "always" keeps is the asker's (on_answer)."""
+        """The person's answer: once | always | deny (with a reason). What "always" keeps is the asker's (on_answer).
+        #221 a keel2 mcp card whose 10 minutes ended is ended first: an answer to it is refused (404), so an allow given
+        after its time can never run a call."""
+        with self._mcp_lock:
+            self._expire_mcp()
         if qid not in self.questions:
-            raise ApprovalError(404, "That question was answered already, or its command ended.")
+            raise ApprovalError(404, ENDED_WHY)
         if decision not in DECISIONS:
             raise ApprovalError(400, "Answer once, always or deny.")
         deny = decision == "deny"
         ans = {"decision": "deny" if deny else "allow", "why": (why or DENY_WHY) if deny else ""}
         if not self._settle(qid, decision, ans, "denied" if deny else "approved", "person"):
-            raise ApprovalError(404, "That question was answered already, or its command ended.")
+            raise ApprovalError(404, ENDED_WHY)
         return {"id": qid, "decision": decision}
 
     def close(self, qid: str | None = None, *, session: str | None = None, why: str) -> int:
@@ -217,6 +222,10 @@ class Approvals:
     # ---- reading -------------------------------------------------------------------------------------------------
 
     def pending(self, project: str | None = None) -> list[dict]:
+        """The questions that wait (the Inbox, the api's sync). #221 keel2 mcp's cards whose time ended are ended first,
+        so a card of a client that crashed (no close at its exit) does not stay in the Inbox."""
+        with self._mcp_lock:
+            self._expire_mcp()
         with self._lock:
             return [dict(q) for q in self.questions.values() if not project or q["project"] == project]
 

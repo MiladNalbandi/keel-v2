@@ -233,6 +233,41 @@ def test_an_mcp_card_nobody_answered_ends_after_ten_minutes(broker):
     assert broker.ask_person("shop", "t", "x", key=KEY, client="Claude Code")["id"] != q["id"]
 
 
+def test_an_ended_mcp_card_leaves_pending_with_no_other_call(broker):
+    """#221 a client that crashed never closes its card, and no other MCP call comes: the Inbox's list ends it."""
+    now = [1000.0]
+    broker.clock = lambda: now[0]
+    q = broker.ask_person("shop", "t", "x", key=KEY, client="Claude Code")
+    assert [p["id"] for p in broker.pending("shop")] == [q["id"]]
+    now[0] += approvals.MCP_TTL + 1
+    assert broker.pending("shop") == [] and broker.pending() == []
+    assert events(broker, "approval.answered")[-1]["data"]["status"] == "expired"
+
+
+def test_an_answer_after_the_ten_minutes_is_refused_and_allows_nothing(broker):
+    """#221 the person allows an hour-old card: refused (404), so no allow is ever there to take."""
+    now = [1000.0]
+    broker.clock = lambda: now[0]
+    q = broker.ask_person("shop", "t", "x", key=KEY, client="Claude Code")
+    now[0] += 3600
+    with pytest.raises(approvals.ApprovalError) as err:
+        broker.answer(q["id"], "once")
+    assert err.value.status == 404 and "ended" in str(err.value)
+    assert broker.asked(q["id"]) == {"id": q["id"], "decision": "deny", "why": approvals.MCP_TIMEOUT_WHY}
+    assert [e["data"]["status"] for e in events(broker, "approval.answered")] == ["expired"]
+
+
+def test_the_answer_route_refuses_an_ended_mcp_card(client):
+    broker = approvals.of(client.bus)
+    now = [1000.0]
+    broker.clock = lambda: now[0]
+    q = broker.ask_person("shop", "t", "x", key=KEY, client="Claude Code")
+    now[0] += approvals.MCP_TTL
+    assert client.get("/approvals").json() == []
+    gone = client.post(f"/approvals/{q['id']}", json={"decision": "once"})
+    assert gone.status_code == 404 and "ended" in gone.json()["error"]
+
+
 def test_the_close_route_releases_one_asker(client):
     q = client.post("/plugins/ask", json={"project": "demo", "title": "t", "command": "push", "key": KEY, "tool": "keel_git_push",
                                           "what": "push the branch", "client": "Claude Code", "asker": "mcp-1"}).json()

@@ -196,4 +196,17 @@ class McpCardsApiTest : ApiTest() {
         assertThat(approvals.find(id)!!.payload!!.has("reused")).isFalse()
         engine.helperQuestions.removeIf { it["id"] == id }
     }
+
+    @Test
+    fun `an allow given after the card's 10 minutes is refused, so take never accepts it`() {
+        val (pid, _) = newProject("mcp-late")
+        val id = ask(pid, key('l'))
+        engine.helperQuestions.removeIf { it["id"] == id }                  // the engine ended it (its 10 minutes)
+        post("/api/approvals/$id/decide", mapOf("decision" to "once")).andExpect(status().isNotFound)
+        assertThat(approvals.find(id)!!.status).isNotEqualTo("approved")
+        assertThat(take(id)["taken"].asBoolean()).isFalse()
+        val next = post("/api/projects/$pid/plugins/ask", mapOf("title" to "x", "command" to "git push", "key" to key('l'))).json()
+        assertThat(next["id"].asText()).isNotEqualTo(id)                     // the next same call asks again
+        assertThat(next.has("answered")).isFalse()
+    }
 }
