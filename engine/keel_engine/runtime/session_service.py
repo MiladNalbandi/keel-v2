@@ -114,28 +114,91 @@ async def list_view(engine, project: str) -> dict:
             "waiting": [order_view(w, full=False) for w in waiting]}
 
 
-def open_session(engine, project: str, client: str | None, folder: str | None) -> dict:
+def open_session(engine, project: str, client: str | None, folder: str | None, secret: str | None = None) -> dict:
     if not project:
         raise EngineError(400, "project is missing.", "Pass the keel project this session works for.")
-    s = hub(engine).open(project, client, folder)
+    if secret is not None and len(str(secret)) < sessions.SECRET_MIN:
+        raise EngineError(400, "The session secret is too short.", "keel's MCP server makes it: update keel's MCP server.")
+    h = hub(engine)
+    if secret:
+        old = h.sessions.get(sessions.id_of(str(secret)))
+        if old and old.project != project:
+            raise EngineError(409, "This session works for another project.", "Open a new MCP session for this project.")
+    s = h.open(project, client, folder, secret)
     return s.view()
 
 
-def _session(engine, sid: str) -> sessions.Session:
-    s = hub(engine).seen(sid)
+def is_connected(s: sessions.Session | None, within: float = sessions.CONNECTED_S) -> bool:
+    return bool(s and sessions.now() - s.seen <= within)
+
+
+def _session(engine, sid: str | None, secret: str | None = None) -> sessions.Session:
+    """#267 the session that sends this call: found by its secret (the X-Keel-Session header) when it opened with one;
+    the id in the path or body must be that session's. A session opened without a secret (an older MCP server) is
+    found by its id, as before, and can serve only flows that are not bound to a session."""
+    h = hub(engine)
+    if secret:
+        s = h.by_secret(secret)
+        if not s:
+            raise EngineError(404, "keel does not know this session (keel restarted, or it was never opened).",
+                              "Call keel_session_open again.")
+        if sid and sid != s.id:
+            raise EngineError(403, "This call is not from that session.", "Use your own session (keel_session_open).")
+        return h.seen(s.id)
+    s = h.sessions.get(sid or "")
+    if s and s.proof:
+        raise EngineError(401, "This session proves who it is with its secret, and the call had none.",
+                          "Call keel_session_open again (keel's MCP server sends the secret).")
+    s = h.seen(sid or "")
     if not s:
         raise EngineError(404, "keel does not know this session (keel restarted, or it was never opened).",
                           "Call keel_session_open again.")
     return s
 
 
-async def next_order(engine, sid: str) -> dict:
+async def bound_to(engine, tid: str) -> str | None:
+    """#267 the session id a flow is bound to, or None (a flow from before #267: any session of its project)."""
+    from ..models import connection as conn_mod
+
+    ctx = await engine._context(tid)
+    return ctx.connection.get("session") if conn_mod.is_session(ctx.connection) else None
+
+
+def check_start(engine, project: str, conn: dict) -> dict:
+    """#267 a flow started on a connected session: that exact session, of this project, connected now, and one that
+    proves who it is (opened with a secret). Returns the connection with the session's client name."""
+    from ..models import connection as conn_mod
+
+    sid = str(conn.get("session") or "")
+    s = hub(engine).sessions.get(sid)
+    if not s or s.project != project:
+        raise EngineError(409, f"connection session:{sid} is not connected: keel knows no such session in this project.",
+                          "Open the session again (keel_session_open), or pick another connection.")
+    if not is_connected(s):
+        raise EngineError(409, f"connection Connected session · {s.client} is not connected (not seen for "
+                               f"{int(sessions.now() - s.seen)} s).", "Let the session call keel_session_next, then start again.")
+    if not s.proof:
+        raise EngineError(409, f"The connected session {s.client} cannot be tied to a flow: its MCP server is older.",
+                          "Update keel's MCP server (keel2 mcp --write) and open the session again.")
+    out = {**conn, "client": s.client, "folder": s.folder or None}
+    out["label"] = conn_mod.label(out)
+    return out
+
+
+async def next_order(engine, sid: str, secret: str | None = None) -> dict:
     """The heartbeat of a waiting session, and its next work order: the one it took already, else the oldest one of
-    its project that no other connected session took."""
-    s = _session(engine, sid)
+    its project that no other connected session took. #267 a flow bound to a session hands its orders to that session
+    only (never taken over by another one)."""
+    s = _session(engine, sid, secret)
     h = hub(engine)
     found = None
     for w in await orders(engine, s.project):
+        bound = await bound_to(engine, w.tid)
+        if bound:
+            if bound == s.id:
+                found = w
+                break
+            continue
         other = h.sessions.get(w.claimed) if w.claimed and w.claimed != s.id else None
         if other and sessions.now() - other.seen <= sessions.CONNECTED_S:
             continue
@@ -147,9 +210,15 @@ async def next_order(engine, sid: str) -> dict:
     return {"session": s.view(), "order": None}
 
 
-async def _waiting_for(engine, tid: str, sid: str, want: tuple[str, ...]) -> tuple[sessions.Session, sessions.Wait, dict]:
-    s = _session(engine, sid)
+async def _waiting_for(engine, tid: str, sid: str, want: tuple[str, ...],
+                       secret: str | None = None) -> tuple[sessions.Session, sessions.Wait, dict]:
+    s = _session(engine, sid, secret)
     row = await engine._row(tid)
+    bound = await bound_to(engine, tid)
+    if bound and bound != s.id:
+        ctx = await engine._context(tid)
+        raise EngineError(409, f"This flow runs on {ctx.connection.get('label') or 'another connected session'}, not on "
+                               "this session.", "Call keel_session_next: it hands out your own work orders.")
     if row["project_id"] != s.project:
         raise EngineError(409, f"Flow {tid} belongs to project {row['project_id']}, not to {s.project} (this session's).")
     if tid in engine.tasks:
@@ -178,8 +247,8 @@ async def _waiting_for(engine, tid: str, sid: str, want: tuple[str, ...]) -> tup
     return s, w, {**waiting, "order": order}
 
 
-async def todo(engine, tid: str, sid: str, raw) -> dict:
-    s, _w, waiting = await _waiting_for(engine, tid, sid, ("plan", "build", "fix"))
+async def todo(engine, tid: str, sid: str, raw, secret: str | None = None) -> dict:
+    s, _w, waiting = await _waiting_for(engine, tid, sid, ("plan", "build", "fix"), secret)
     try:
         items = sessions.todos_of(raw)
     except ValueError as exc:
@@ -191,10 +260,11 @@ async def todo(engine, tid: str, sid: str, raw) -> dict:
     return {"ok": True, "todos": items}
 
 
-async def report(engine, tid: str, sid: str, kind: str, body: dict) -> dict:
-    """keel_session_plan (kind plan) or keel_session_done (kind done): checked here, then the waiting step resumes."""
+async def report(engine, tid: str, sid: str, kind: str, body: dict, secret: str | None = None) -> dict:
+    """keel_session_plan (kind plan) or keel_session_done (kind done): checked here, then the waiting step resumes.
+    #267 the only way a report reaches the flow: Engine.resume refuses one from outside (`via` is set only here)."""
     want = ("plan",) if kind == "plan" else ("build", "fix")
-    s, w, waiting = await _waiting_for(engine, tid, sid, want)
+    s, w, waiting = await _waiting_for(engine, tid, sid, want, secret)
     try:
         todos = sessions.todos_of(body.get("todos")) if body.get("todos") is not None else \
             (hub(engine).todos.get(tid) or {}).get("todos") or []
@@ -220,7 +290,7 @@ async def report(engine, tid: str, sid: str, kind: str, body: dict) -> dict:
         rep.update(summary=summary[:20_000], status=status)
     gone = bool(w and w.flagged)
     state = await engine.resume(tid, "approve", None, {"report": rep, **({"gone": True} if gone else {})},
-                                question_id=waiting.get("id"))
+                                question_id=waiting.get("id"), via={"session": s.id})
     hub(engine).todos.pop(tid, None)
     ended(engine, tid)
     return {"ok": True, "thread_id": tid, "status": state.get("status"), "step": waiting.get("step")}

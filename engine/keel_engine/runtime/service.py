@@ -72,6 +72,7 @@ class Engine:
         self.tasks: dict[str, asyncio.Task] = {}
         self.pending: set[str] = set()            # running when keel stopped; continued by the api (or the grace timer)
         self.pending_resume: dict[str, dict] = {}  # #267 tid -> a person's switch to run again with (switches.recover)
+        self.ready: dict[str, list[dict]] = {}     # #267 tid -> the ready API connections the api named (memory only)
         self._bg: set = set()                      # small background writes (a switch's row closed)
         self._grace: asyncio.Task | None = None
         self._resuming: dict[str, asyncio.Lock] = {}   # one resume at a time per thread (web + MCP, a double click)
@@ -226,7 +227,8 @@ class Engine:
                             skills=body.get("skills") or {}, agents=body.get("agents") or {}, keys=self.keys.get(tid, {}), bus=self.bus,
                             other_projects=list(body.get("other_projects") or []),
                             memory=memory_mod.AgentMemory(self.conn, tid),
-                            connection=dict(body.get("connection") or conn_mod.LEGACY))
+                            connection=dict(body.get("connection") or conn_mod.LEGACY),
+                            ready_connections=list(self.ready.get(tid, [])))
         ctx.spawn = lambda workflow_id, seed, link, tid=tid: self.start_child(tid, workflow_id, seed, link)
         ctx.on_switch_closed = lambda attempt: self._switch_closed(attempt)       # #267 runtime/switches.py
         ctx.set_rules = lambda mode, by, tid=tid: self._store_rules_mode(tid, mode, by)   # 0.40 (#201) the loop guard
@@ -435,7 +437,9 @@ class Engine:
         tid = uuid.uuid4().hex
         if source:
             self.sources[tid] = source
-        stored = {k: v for k, v in body.items() if k not in ("keys",)}
+        if body.get("ready_connections") is not None:
+            await self.set_ready(tid, body["ready_connections"])
+        stored = {k: v for k, v in body.items() if k not in ("keys", "ready_connections")}
         # 0.18.64 an MCP server's env holds its secrets: the row keeps the names, memory the values (like the logins)
         stored["mcp"], env_values = mcp_tools.strip_env(body.get("mcp"))
         stored["workflow"] = {**wf.model_dump(exclude_none=True)}
@@ -653,6 +657,7 @@ class Engine:
             raise EngineError(409, f"The {wf.id} flow runs keel's own agents, and this flow runs on {conn_mod.label(conn)}.",
                               "A person chooses an API connection for it first (the plan gate asks).")
         child["connection"] = conn
+        child["ready_connections"] = list(self.ready.get(parent) or [])
         child_keys = conn_mod.dispatch_keys(conn, self.keys.get(parent))
         child.update(root=row["root"], workflow=wf, title=str(seed.get("title") or row["title"])[:200], acs=acs or None,
                      request=request, parent=link, keys=child_keys,
@@ -768,6 +773,24 @@ class Engine:
         if behind:
             out["base_behind"] = behind
         data_now = v.get("data") or {}
+        # #267 the one connection this flow runs on (the Flow page header, keel_status), a person's open switch, and
+        # what the api needs to send the right keys after a restart
+        conn_now = dict(ctx_now.connection or conn_mod.LEGACY)
+        conn_now["label"] = conn_mod.label(conn_now)
+        conn_now["name"] = conn_mod.name(conn_now)
+        sw = data_now.get("switch")
+        if isinstance(sw, dict) and sw.get("to"):
+            conn_now["switch"] = {"attempt": sw.get("attempt"), "step": sw.get("step"), "to": sw["to"],
+                                  "label": conn_mod.label(sw["to"]), "by": sw.get("by")}
+        else:
+            from . import switches
+
+            accepted = await switches.open_of(self, tid)
+            if accepted:
+                conn_now["switch"] = {**accepted, "label": conn_mod.label(accepted["to"])}
+        if v.get("pending"):
+            conn_now["pending"] = v["pending"]
+        out["connection"] = conn_now
         if data_now.get("runner") == "session":
             # 0.29 the connected session that does this flow's harness steps: who, the work order, its todo list, its turns
             from . import session_service
@@ -893,6 +916,42 @@ class Engine:
             raise EngineError(409, f"This flow's project folder {old} is empty or missing.",
                               "keel was started another way since this flow began (for example with or without --docker). "
                               "Start keel the same way again, or start a new flow.")
+
+    async def set_ready(self, tid: str, ready: list[dict]) -> None:
+        """#267 the API connections that are ready now (the api sends them with a start, a resume, a continue): the
+        targets a person may pick for a step of a flow on a connected session. Memory only."""
+        clean = []
+        for c in ready or []:
+            try:
+                clean.append(conn_mod.parse(c))
+            except conn_mod.BadConnection:
+                continue
+        self.ready[tid] = clean
+        if tid in self.ctxs:
+            self.ctxs[tid].ready_connections = list(clean)
+
+    async def _move_session(self, tid: str, sid: str, by: str | None) -> None:
+        """#267 a person moved the flow to another connected session: its connection names that one from now on, and a
+        report from the old one is refused."""
+        from . import session_service
+
+        s = session_service.hub(self).sessions[sid]
+        row = await self._row(tid)
+        body = json.loads(row["body"])
+        old = dict(body.get("connection") or {})
+        conn = {**old, "session": sid, "client": s.client, "folder": s.folder or None}
+        conn["label"] = conn_mod.label(conn)
+        conn["moves"] = [*list(old.get("moves") or []), {"from": old.get("session"), "to": sid, "by": by or "a person",
+                                                        "at": _now()}][-20:]
+        body["connection"] = conn
+        await self.conn.execute("update keel_threads set body = ? where thread_id = ?", (json.dumps(body), tid))
+        await self.conn.commit()
+        ctx = await self._context(tid)
+        ctx.connection = conn
+        w = session_service.hub(self).waits.get(tid)
+        if w:
+            w.claimed = None
+        ctx.emit("connection.moved", data={"from": old.get("session"), "to": sid, "client": s.client, "by": by or "a person"})
 
     async def set_keys(self, tid: str, keys: dict) -> None:
         """Logins are kept in memory only (never stored), so after an engine restart the api sends them again.

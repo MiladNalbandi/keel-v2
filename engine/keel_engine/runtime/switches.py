@@ -61,15 +61,16 @@ async def check(engine, tid: str, waiting: dict, decision: str, payload: dict | 
                           "Read the question that waits now and answer it.")
     ctx = await engine._context(tid)
     if choice == MOVE:
-        sid = str(payload.get("move_to") or "")
-        offered = {str(x.get("id")) for x in waiting.get("sessions") or []}
-        if not sid or sid not in offered:
-            raise EngineError(400, "Move it to one of the connected sessions this question lists.",
-                              "Pick a session from the list (move_to: its id).")
+        # the sessions a flow may move to: the other connected ones of its project that prove who they are (a session
+        # that connects after the question was asked counts too: the person restarted their client)
         from . import session_service
 
+        sid = str(payload.get("move_to") or "")
         s = session_service.hub(engine).sessions.get(sid)
-        if not s or not session_service.is_connected(s):
+        if not s or s.project != ctx.project_id or sid == ctx.connection.get("session") or not s.proof:
+            raise EngineError(400, "Move it to another connected session of this project.",
+                              "Pick one from the list (move_to: its id).")
+        if not session_service.is_connected(s):
             raise EngineError(409, "That connected session is not connected any more.", "Pick another one, or keep waiting.")
         return {"move_to": sid}
     name = str(payload.get("switch_to") or "")

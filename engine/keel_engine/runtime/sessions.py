@@ -21,6 +21,7 @@ work orders are found again from the flows that wait (session_service.orders).
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import time
 import uuid
@@ -60,13 +61,14 @@ class Session:
     opened: float
     seen: float
     folder: str = ""
+    proof: str = ""                 # #267 sha256 of the MCP server's secret ("" for an older MCP server without one)
 
     def view(self, at: float | None = None) -> dict:
         at = now() if at is None else at
         ago = max(0, int(at - self.seen))
         return {"id": self.id, "project": self.project, "client": self.client, "folder": self.folder or None,
                 "connected_since": iso(self.opened), "last_seen": iso(self.seen), "seen_ago_s": ago,
-                "connected": ago <= CONNECTED_S}
+                "connected": ago <= CONNECTED_S, "bindable": bool(self.proof)}
 
 
 @dataclass
@@ -90,12 +92,21 @@ class Hub:
     todos: dict[str, dict] = field(default_factory=dict)     # thread -> {step, todos, at}: the live list of the step
     not_session: dict[str, str] = field(default_factory=dict)  # thread -> updated_at: a pause that is not a session's
 
-    def open(self, project: str, client: str | None, folder: str | None = None) -> Session:
+    def open(self, project: str, client: str | None, folder: str | None = None, secret: str | None = None) -> Session:
+        """#267 with the MCP server's secret the id is derived from it: the same MCP server opens again after an engine
+        restart and is the same session (same id); the id alone proves nothing (by_secret finds the sender)."""
         t = now()
-        s = Session(uuid.uuid4().hex[:16], project, (str(client or "") or "an MCP client")[:CLIENT_MAX], t, t,
-                    str(folder or "")[:500])
+        secret = str(secret or "")
+        sid = id_of(secret) if secret else uuid.uuid4().hex[:16]
+        old = self.sessions.get(sid)
+        s = Session(sid, project, (str(client or "") or "an MCP client")[:CLIENT_MAX], old.opened if old else t, t,
+                    str(folder or "")[:500], proof_of(secret) if secret else "")
         self.sessions[s.id] = s
         return s
+
+    def by_secret(self, secret: str | None) -> Session | None:
+        s = self.sessions.get(id_of(secret)) if secret else None
+        return s if s and s.proof == proof_of(secret) else None
 
     def seen(self, sid: str) -> Session | None:
         s = self.sessions.get(sid)
@@ -114,6 +125,17 @@ class Hub:
         at = now()
         for sid in [k for k, s in self.sessions.items() if at - s.seen > older]:
             del self.sessions[sid]
+
+
+SECRET_MIN = 32
+
+
+def id_of(secret: str) -> str:
+    return hashlib.sha256(f"id:{secret}".encode()).hexdigest()[:16]
+
+
+def proof_of(secret: str) -> str:
+    return hashlib.sha256(f"proof:{secret}".encode()).hexdigest()
 
 
 def todos_of(raw) -> list[dict]:
