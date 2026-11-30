@@ -60,6 +60,7 @@ function keel(on: any, seen: Seen, opts: { view?: KeelView | null; down?: boolea
   on('ui.status', () => ({ value: undefined }))
   on('ui.toast', () => ({ value: undefined }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('session.end', (_: unknown, e: { sessionId: string }) => ({ sessionId: e.sessionId }))
   on('tool.call', () => ({ result: { stdout: 'ran', stderr: '', interrupted: false } }))
 }
 
@@ -157,6 +158,15 @@ test('keel down in strict mode refuses a change', { options: { guard: 'strict' }
   keel(on, seen, { down: true })
   await start($)
   expect(JSON.stringify(await $.tool.call({ tool: 'Bash', command: 'ls' }))).toContain('keel-gate (strict)')
+})
+
+test('keel answers without a view: the call goes on, keel is not asked again for every call', async ($, on) => {
+  const seen: Seen = []
+  keel(on, seen, { view: null })
+  await start($)
+  for (let i = 0; i < 3; i++) expect(JSON.stringify(await $.tool.call({ tool: 'Bash', command: 'ls' }))).toContain('ran')
+  expect(seen.filter(s => s.tool === 'keel_client_view').length).toBe(1)
+  expect(seen.some(s => s.tool === 'keel_gate_check')).toBe(false)
 })
 
 test('guard off: keel is not asked', { options: { guard: 'off' } }, async ($, on) => {
