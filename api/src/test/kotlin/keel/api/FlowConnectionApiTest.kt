@@ -43,4 +43,34 @@ class FlowConnectionApiTest : ApiTest() {
         assertThat(sent["connection"]["label"].asText()).isEqualTo("Anthropic · opus")
         assertThat(sent["ready_connections"].map { it["provider"].asText() }).contains("claude")
     }
+
+    @Test
+    fun `every local model server is a connection of its own with its own model`() {
+        val (pid, _) = newProject("conn-two-servers")
+        put("/api/providers/local/endpoints/gpu-box", mapOf("kind" to "ollama", "url" to "http://127.0.0.1:11434")).andExpect(status().isOk)
+        put("/api/providers/local/endpoints/laptop", mapOf("kind" to "ollama", "url" to "http://127.0.0.1:11435")).andExpect(status().isOk)
+        put("/api/providers/local", mapOf("enabled" to true)).andExpect(status().isOk)
+        engine.extraRoutes["/providers/models"] = { _ -> 200 to mapOf("local" to mapOf("modes" to mapOf("api" to listOf(
+            mapOf("id" to "gpu-box/qwen3"), mapOf("id" to "laptop/llama3"))))) }
+        try {
+            put("/api/secrets/ANTHROPIC_API_KEY", mapOf("value" to "sk-ant-conn-test")).andExpect(status().isOk)
+            put("/api/projects/$pid/settings", mapOf("default_model" to mapOf("provider" to "claude", "mode" to "api", "model" to "sonnet")))
+                .andExpect(status().isOk)
+            // an Anthropic default: both servers are offered, each with a model of its own
+            val ready = get("/api/projects/$pid/flow-connections").json()["ready"]
+            val local = ready.filter { it["provider"].asText() == "local" }.associate { it["name"].asText() to it["model"]["model"].asText() }
+            assertThat(local).isEqualTo(mapOf("local:gpu-box" to "gpu-box/qwen3", "local:laptop" to "laptop/llama3"))
+            // a start on one server runs that server's model
+            engine.nextThreadIds.add("t-two-servers")
+            post("/api/projects/$pid/flows", mapOf("workflow_id" to "feature", "title" to "x", "connection" to "local:laptop"))
+                .andExpect(status().isOk)
+            val sent = engine.lastBody("/threads")!!["connection"]
+            assertThat(sent["endpoint"].asText()).isEqualTo("laptop")
+            assertThat(sent["model"]["model"].asText()).isEqualTo("laptop/llama3")
+        } finally {
+            engine.extraRoutes.remove("/providers/models")
+            delete("/api/providers/local/endpoints/gpu-box")
+            delete("/api/providers/local/endpoints/laptop")
+        }
+    }
 }
