@@ -275,7 +275,7 @@ def test_its_acting_tool_asks_in_keels_inbox_once_and_a_token_alone_does_nothing
     assert "keel put the question in its Inbox (p_000000000001)" in first and s.box.new_cards() == 1
     card = s.box.cards["p_000000000001"]
     # the card shows what the inner ask showed: the rows it changes and the SQL (from the dry run, never committed)
-    assert card["what"] == "change 2 row(s) in local" and card["command"] == "update scores set value = 0"
+    assert card["what"] == "change 2 row(s) in local (counted by a dry run when keel asked)" and card["command"] == "update scores set value = 0"
     assert [b.get("confirm") for p, b in s.posts if p.endswith("/db/query")] == [None]
     token = box.token_of(first)
     assert "has not approved" in asyncio.run(box.call(srv, "keel_db_change", {"sql": "update scores set value = 0", "confirm": token}))

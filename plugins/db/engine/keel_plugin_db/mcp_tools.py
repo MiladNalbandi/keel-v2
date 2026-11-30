@@ -80,7 +80,8 @@ def db_query(api: KeelApi, sql: str, project: str | None = None, connection: str
 def db_change_precheck(api: KeelApi, sql: str, project: str | None = None, connection: str | None = None) -> str | dict | None:
     """#222 before keel asks anyone: the plugin is on, and the dry run (the api's change without `confirm`, a rolled
     back transaction) counts the rows. Its refusal (no such connection, read only, bad SQL) is the reason; else the
-    card shows the rows it changes and the SQL, as the inner ask did."""
+    card shows the rows it changes and the SQL, as the inner ask did. The count is from the dry run at ask time; a
+    repeat call runs the dry run again (the rows may have changed since)."""
     pid = (_project(api, project) or {}).get("id")
     off = refusal(_plugin_on, api, pid, "db")
     if off:
@@ -91,7 +92,7 @@ def db_change_precheck(api: KeelApi, sql: str, project: str | None = None, conne
         if exc.status is not None and 400 <= exc.status < 500:
             return str(exc)
         raise
-    return {"what": f"change {dry['changed']} row(s) in {dry['connection']}", "command": dry["sql"]}
+    return {"what": f"change {dry['changed']} row(s) in {dry['connection']} (counted by a dry run when keel asked)", "command": dry["sql"]}
 
 
 def db_change(api: KeelApi, sql: str, project: str | None = None, connection: str | None = None) -> str:
