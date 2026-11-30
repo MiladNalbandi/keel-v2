@@ -30,10 +30,57 @@ class WorktreeError(Exception):
         self.hint = hint
 
 
+def base(root: str) -> Path:
+    """The folder keel puts `root`'s flow worktrees in: <root>/.keel/worktrees (legacy and export projects), or the
+    project's folder in keel's own worktrees home (store projects, issue #246)."""
+    from .. import projects
+
+    hit = projects.of(root)
+    if hit is not None and hit.mode == "store":
+        return hit.worktrees
+    return Path(root) / DIR
+
+
 def path_of(root: str, name: str) -> Path:
     if not NAME.match(name):
         raise WorktreeError(f"{name!r} is not a worktree name keel makes.")
-    return Path(root) / DIR / name
+    return base(root) / name
+
+
+def _parts(path: str) -> list[str]:
+    return [p for p in str(path).replace("\\", "/").split("/")]
+
+
+def project_of(path: str | Path) -> str | None:
+    """The main project folder of one of keel's flow worktrees, or of a folder inside one; None for any other path.
+
+    A match is by whole path parts, never a substring: <project>/.keel/worktrees/<name>[/...] (legacy, and every
+    worktree an older keel made), or <worktrees home>/<project-id>/<name>[/...] (store projects; the id is looked up
+    in keel's project list)."""
+    raw = str(path)
+    if not raw:
+        return None
+    parts = _parts(raw)
+    for i in range(len(parts) - 2):
+        if parts[i] == ".keel" and parts[i + 1] == "worktrees" and parts[i + 2] and i > 0:
+            main = "/".join(parts[:i])
+            return main or "/"
+    from .. import projects
+
+    where = projects.worktrees_home()
+    if where is None:
+        return None
+    home = _parts(str(where).rstrip("/"))
+    if len(parts) >= len(home) + 2 and parts[:len(home)] == home and parts[len(home)] and parts[len(home) + 1]:
+        hit = projects.by_id(parts[len(home)])
+        if hit is not None and hit.mode == "store":
+            return hit.root
+    return None
+
+
+def is_worktree(path: str | Path) -> bool:
+    """`path` is one of keel's flow worktrees (or a folder in one)."""
+    return project_of(path) is not None
 
 
 def add(root: str, name: str, branch: str, start: str | None = None) -> dict:
@@ -47,8 +94,9 @@ def add(root: str, name: str, branch: str, start: str | None = None) -> dict:
         raise WorktreeError(f"There is no commit {start or 'HEAD'} to start the worktree from.", "Commit once first.")
     if git.git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0:
         raise WorktreeError(f"The branch {branch} exists already.", "Pick another name.")
-    git.exclude(root, [f"{DIR}/"], "keel v2 worktrees (side sessions)")
     path = path_of(root, name)
+    if path.parent == Path(root) / DIR:          # legacy / export: the folder is inside the project, hide it from git
+        git.exclude(root, [f"{DIR}/"], "keel v2 worktrees (side sessions)")
     path.parent.mkdir(parents=True, exist_ok=True)
     r = git.git(root, "worktree", "add", "-q", "-b", branch, str(path), base)
     if r.returncode != 0:
@@ -96,7 +144,7 @@ def remove(root: str, path: str, branch: str | None = None) -> None:
 
         container.cleanup_worktree(str(p))
         r = git.git(root, "worktree", "remove", "--force", str(p))
-        if r.returncode != 0 and p.is_relative_to(Path(root) / DIR):
+        if r.returncode != 0 and p.is_relative_to(base(root)):
             shutil.rmtree(p, ignore_errors=True)
     git.git(root, "worktree", "prune")
     if branch:
