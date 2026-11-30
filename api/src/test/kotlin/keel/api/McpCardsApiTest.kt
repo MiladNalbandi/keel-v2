@@ -130,12 +130,12 @@ class McpCardsApiTest : ApiTest() {
     fun `take and close touch only MCP cards - never a KeelBot approval`() {
         val (pid, _) = newProject("mcp-only")
         jdbc.update("""INSERT INTO approvals(id, project_id, kind, source, title, detail, payload_json, status, requested_by, created_at, decided_at, ask_key)
-                       VALUES ('p_f00000000001', ?, 'command', 'keelbot', 't', 'npm i', '{}', 'approved', 'h_a', ?, ?, ?)""",
+                       VALUES ('p_9c0ffee00001', ?, 'command', 'keelbot', 't', 'npm i', '{}', 'approved', 'h_a', ?, ?, ?)""",
             pid, Time.now(), Time.now(), key('g'))
-        post("/api/plugins/asks/p_f00000000001/take", mapOf<String, Any>()).andExpect(status().isNotFound)
-        post("/api/plugins/asks/p_f00000000001/close", mapOf<String, Any>()).andExpect(status().isNotFound)
-        assertThat(approvals.find("p_f00000000001")!!.usedAt).isNull()
-        assertThat(approvals.find("p_f00000000001")!!.status).isEqualTo("approved")
+        post("/api/plugins/asks/p_9c0ffee00001/take", mapOf<String, Any>()).andExpect(status().isNotFound)
+        post("/api/plugins/asks/p_9c0ffee00001/close", mapOf<String, Any>()).andExpect(status().isNotFound)
+        assertThat(approvals.find("p_9c0ffee00001")!!.usedAt).isNull()
+        assertThat(approvals.find("p_9c0ffee00001")!!.status).isEqualTo("approved")
         // nor is a KeelBot row found by its key
         assertThat(approvals.answeredByKey(pid, key('g'))).isNull()
     }
@@ -182,7 +182,7 @@ class McpCardsApiTest : ApiTest() {
     @Test
     fun `a reused card gets its new title and clients, and the Inbox card names them`() {
         val (pid, _) = newProject("mcp-clients")
-        val id = "p_f00000000002"
+        val id = "p_9c0ffee00002"
         val q = mapOf("id" to id, "kind" to "plugin", "project" to pid, "source" to "mcp", "session" to "mcp", "key" to key('k'),
             "title" to "Claude Code wants to push the branch (project mcp-clients)", "command" to "git push feat/x",
             "clients" to listOf("Claude Code"), "at" to Instant.now().toString())
