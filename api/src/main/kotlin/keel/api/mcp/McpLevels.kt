@@ -210,7 +210,7 @@ class McpLevelGuard(
             // an acting tool asks the person in the Inbox (0.18.64: also the confirmation of a client without forms)
             post("^/api/projects/[^/]+/plugins/ask$"),
             // #221 single use of the person's allow on that card, and its close when keel2 mcp ends (MCP rows only)
-            post("^/api/plugins/asks/p_[0-9a-f]{12}/(take|close)$"),
+            post("^/api/plugins/asks/[^/]+/(take|close)$"),
             // agents: a new one (keel_agent_create), its model and its skills (keel_agent_model, keel_skill_attach)
             post("^/api/projects/[^/]+/agents$"),
             put("^/api/projects/[^/]+/agents/[^/]+$"),
