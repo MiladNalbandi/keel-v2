@@ -22,6 +22,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 
 from .. import config, extensions, layout, rules
+from ..models import connection as conn_mod
 from ..events import EventBus
 from ..tools import git, source_ref
 from ..tools import mcp as mcp_tools
@@ -70,6 +71,8 @@ class Engine:
         self.ctxs: dict[str, ThreadContext] = {}
         self.tasks: dict[str, asyncio.Task] = {}
         self.pending: set[str] = set()            # running when keel stopped; continued by the api (or the grace timer)
+        self.pending_resume: dict[str, dict] = {}  # #267 tid -> a person's switch to run again with (switches.recover)
+        self._bg: set = set()                      # small background writes (a switch's row closed)
         self._grace: asyncio.Task | None = None
         self._resuming: dict[str, asyncio.Lock] = {}   # one resume at a time per thread (web + MCP, a double click)
         self._closing = False                     # close() is cancelling the drivers: a flow it cuts off is not a stopped flow
@@ -110,6 +113,9 @@ class Engine:
         await self.saver.setup()
         await self.conn.execute(REGISTRY)
         await self.conn.execute(memory_mod.SCHEMA)
+        from . import switches
+
+        await self.conn.execute(switches.SCHEMA)            # #267 a person's switch, kept before the run takes it
         await self.conn.commit()
         await migrate.migrate(self.conn)
         await self._strip_stored_env()
@@ -122,6 +128,10 @@ class Engine:
             # themselves after CONTINUE_GRACE seconds (fine for models that need no login).
             async with self.conn.execute("select thread_id from keel_threads where status = 'running'") as cur:
                 self.pending = {tid for (tid,) in await cur.fetchall()}
+            # #267 a person's switch the graph had not taken when keel stopped: that thread runs again with it
+            for tid, resume in await switches.recover(self):
+                self.pending.add(tid)
+                self.pending_resume[tid] = resume
             if self.pending:
                 log.info("%d thread(s) wait for the api to continue them", len(self.pending))
                 self._grace = asyncio.create_task(self._continue_later())
@@ -163,7 +173,11 @@ class Engine:
                 return await self.state(tid)
             log.info("continuing thread %s after a restart%s", tid, "" if keys else " (no logins sent)")
             await self._import_legacy_unlocks(tid)
-            self._launch(tid, None)
+            resume = self.pending_resume.pop(tid, None)
+            if resume:
+                await self._set_status(tid, "running")
+                (await self._context(tid)).resume_qid = resume.get("asked")
+            self._launch(tid, Command(resume=resume) if resume else None)
         return await self.state(tid)
 
     async def close(self):
@@ -211,8 +225,10 @@ class Engine:
                             mcp=mcp_tools.with_env(body.get("mcp"), self.mcp_env.get(tid)),
                             skills=body.get("skills") or {}, agents=body.get("agents") or {}, keys=self.keys.get(tid, {}), bus=self.bus,
                             other_projects=list(body.get("other_projects") or []),
-                            memory=memory_mod.AgentMemory(self.conn, tid))
+                            memory=memory_mod.AgentMemory(self.conn, tid),
+                            connection=dict(body.get("connection") or conn_mod.LEGACY))
         ctx.spawn = lambda workflow_id, seed, link, tid=tid: self.start_child(tid, workflow_id, seed, link)
+        ctx.on_switch_closed = lambda attempt: self._switch_closed(attempt)       # #267 runtime/switches.py
         ctx.set_rules = lambda mode, by, tid=tid: self._store_rules_mode(tid, mode, by)   # 0.40 (#201) the loop guard
         ctx.synced_base = body.get("synced_base")      # 0.18.64 keel_branch_sync moved where the branch's work starts
         async with self.conn.execute("select path, phase, by, reason, at from thread_unlocks where thread_id = ? order by rowid",
@@ -220,6 +236,14 @@ class Engine:
             ctx.api_unlocks = [{k: v for k, v in zip(("path", "phase", "by", "reason", "at"), r) if v} for r in await cur.fetchall()]
         self.ctxs[tid] = ctx
         return ctx
+
+    def _switch_closed(self, attempt: str) -> None:
+        from . import switches
+
+        if attempt:
+            t = asyncio.create_task(switches.set_state(self, attempt, "closed"))
+            self._bg.add(t)
+            t.add_done_callback(self._bg.discard)
 
     async def _graph(self, tid: str):
         if tid not in self.graphs:
@@ -383,7 +407,10 @@ class Engine:
         for task in snap.tasks or ():
             for it in getattr(task, "interrupts", ()) or ():
                 if isinstance(it.value, dict):
-                    return it.value
+                    # #267 the wait id: this question in this visit (its id repeats for the same step, kind and
+                    # title; the checkpoint the node run started from does not). A person's switch must name it.
+                    cp = str(((getattr(snap, "config", None) or {}).get("configurable") or {}).get("checkpoint_id") or "")
+                    return {**it.value, "wait": f"{it.value.get('id') or ''}:{cp[-12:]}"}
         return None
 
     async def wait_idle(self, tid: str, timeout: float = 30.0):
@@ -404,6 +431,7 @@ class Engine:
         if not Path(root).is_dir():
             raise EngineError(400, f"The project folder {root} does not exist.")
         source = await self._preflight(wf, root, body)       # refused here, no run exists
+        body = self._start_connection(wf, body)               # #267 the one connection this flow runs on
         tid = uuid.uuid4().hex
         if source:
             self.sources[tid] = source
@@ -611,8 +639,23 @@ class Engine:
             seed = {**seed, "evidence": seed["evidence"][:prompts.EVIDENCE_MAX]}
         if "mcp" in child:
             child["mcp"] = mcp_tools.with_env(child["mcp"], self.mcp_env.get(parent))   # the values live in memory only
+        # #267 the child runs on its parent's connection (a legacy parent: its default's provider), or on the target a
+        # person chose for it (a goldfish review of a session flow, link.connection); with that connection's keys only
+        conn = link.pop("connection", None) if isinstance(link, dict) else None
+        if not conn:
+            conn = body.get("connection") or None
+            if not conn or conn_mod.is_legacy(conn):
+                default = (body.get("models") or {}).get("default")
+                if not default:
+                    raise EngineError(400, "The parent flow has no connection and no default model to start a child on.")
+                conn = conn_mod.from_model(default)
+        if conn_mod.is_session(conn) and wf.id != "harness":
+            raise EngineError(409, f"The {wf.id} flow runs keel's own agents, and this flow runs on {conn_mod.label(conn)}.",
+                              "A person chooses an API connection for it first (the plan gate asks).")
+        child["connection"] = conn
+        child_keys = conn_mod.dispatch_keys(conn, self.keys.get(parent))
         child.update(root=row["root"], workflow=wf, title=str(seed.get("title") or row["title"])[:200], acs=acs or None,
-                     request=request, parent=link, keys=self.keys.get(parent),
+                     request=request, parent=link, keys=child_keys,
                      data={"seed": seed, **{k: seed[k] for k in ("recipe", "symptoms", "evidence", "stale", "needs_e2e", "no_gates")
                                              if k in seed}})
         # a fix of a hunt finding works on its own fix/ branch from the base branch, not on the hunt's (runtime/bug.py)
@@ -620,6 +663,55 @@ class Engine:
         if own:
             child.update(root=own["root"], data={**child["data"], "worktree": own["worktree"]})
         return await self.start_thread(child)
+
+    def _start_connection(self, wf: Workflow, body: dict) -> dict:
+        """#267 the body with its connection resolved, once, at the start (docs/plans/flow-connection.md 4.1, 4.2, 4.8):
+        the one the start names, else (a start from before the api sent one) the session of `data.runner: session` or
+        the provider of the default model. KEEL_FAKE=1 makes a top-level flow's connection the fake model; a child keeps
+        what its parent (or the person) gave it. Local model ids become <server>/<model> here, so a server added later
+        does not change which one a bare id meant."""
+        data = dict(body.get("data") or {})
+        models = dict(body.get("models") or {})
+        keys = body.get("keys") or {}
+        raw = body.get("connection")
+        try:
+            if raw:
+                conn = conn_mod.parse(raw, models)
+            elif data.get("runner") == "session" and data.get("session"):
+                conn = conn_mod.parse(f"session:{data['session']}", models)
+                conn["client"] = data.get("session_client") or conn.get("client")
+                conn["label"] = conn_mod.label(conn)
+            elif models.get("default"):
+                conn = conn_mod.from_model(models["default"])
+            elif config.fake():
+                conn = conn_mod.from_model(conn_mod.FAKE, "KEEL_FAKE")
+            else:
+                raise conn_mod.BadConnection("this flow has no connection: pass connection or a default model.")
+        except conn_mod.BadConnection as exc:
+            raise EngineError(400, str(exc), "Start the flow with a connection: claude, codex, copilot, vertex, "
+                                             "local:<server>, fake, or session:<id>.") from exc
+        if conn_mod.is_session(conn):
+            if wf.id != "harness":
+                raise EngineError(400, f"The {wf.id} flow cannot run on a connected session.",
+                                  "Only the harness flow (and the build flows it stands in for) runs on a session.")
+            if raw:
+                from . import session_service
+
+                conn = session_service.check_start(self, body["project_id"], conn)
+            data.update(runner="session", session=conn["session"], session_client=conn.get("client") or data.get("session_client"))
+        else:
+            for k, m in list(models.items()):
+                if isinstance(m, dict):
+                    models[k] = conn_mod.canonical_local(m, keys)
+            if conn.get("provider") == "local":
+                conn = {**conn, "model": conn_mod.canonical_local(conn.get("model"), keys)}
+                ep = (conn["model"].get("model") or "").partition("/")
+                if ep[1] and not conn.get("endpoint"):
+                    conn["endpoint"] = ep[0]
+                conn["label"] = conn_mod.label(conn)
+            if not body.get("parent") and config.fake() and conn.get("provider") != "fake":
+                conn = {**conn_mod.from_model(conn_mod.FAKE, "KEEL_FAKE"), "asked": conn}
+        return {**body, "connection": conn, "data": data, "models": models}
 
     async def state(self, tid: str) -> dict:
         row = await self._row(tid)
@@ -819,15 +911,19 @@ class Engine:
                 self.ctxs[tid].mcp = mcp_tools.with_env(json.loads(row["body"]).get("mcp"), mine)
 
     async def resume(self, tid: str, decision: str, why: str | None, payload: dict | None,
-                     question_id: str | None = None, by: str | None = None) -> dict:
+                     question_id: str | None = None, by: str | None = None, person: bool = False,
+                     via: dict | None = None) -> dict:
         """`by` names who answers when it is not at keel's own screens (the Supervisor in process; the api's Slack plugin, with
         the internal token: slack:<who>); the step's gate.decided events carry it (ThreadContext.answer_by)."""
         # The checks below await; without the lock two calls both pass "not running" and start two drivers on one thread.
         async with self._resuming.setdefault(tid, asyncio.Lock()):
-            return await self._resume(tid, decision, why, payload, question_id, by)
+            return await self._resume(tid, decision, why, payload, question_id, by, person, via)
 
     async def _resume(self, tid: str, decision: str, why: str | None, payload: dict | None,
-                      question_id: str | None = None, by: str | None = None) -> dict:
+                      question_id: str | None = None, by: str | None = None, person: bool = False,
+                      via: dict | None = None) -> dict:
+        """`person`: the api's word that a person answers on keel's own screens (a switch needs it). `via`: set only
+        inside the engine (session_service.report: {"session": id}); a session's report never comes another way."""
         # The question the answer is for: a field, or `payload.question_id` (the api passes the payload through as it is).
         if payload and "question_id" in payload:
             payload = dict(payload)
@@ -847,6 +943,21 @@ class Engine:
                               "Read the waiting question again and answer that one.")
         if decision not in ("approve", "reject"):
             raise EngineError(400, "decision must be approve or reject.")
+        waiting_now = self._waiting(snap)
+        # #267 a session's report only through keel_session_plan / keel_session_done (session_service.report), and only
+        # from the session the flow runs on now (a report after a move is refused)
+        if payload and ("report" in payload or "gone" in payload) and not (via or {}).get("session"):
+            raise EngineError(400, "A connected session's report comes only through keel_session_plan or keel_session_done.",
+                              "Answer the question itself: keep waiting, stop, or (a person) another connection.")
+        ctx_now = await self._context(tid)
+        if (via or {}).get("session") and conn_mod.is_session(ctx_now.connection) \
+                and via["session"] != ctx_now.connection.get("session"):
+            raise EngineError(409, f"This flow runs on {conn_mod.label(ctx_now.connection)}, not on this session.",
+                              "Call keel_session_next: it hands out your own work orders.")
+        from . import switches
+
+        switched = await switches.check(self, tid, waiting_now or {}, decision, {**(payload or {}), **({"by": by} if by else {})},
+                                        person)
         problem = answer_problem(self._waiting(snap), decision, why, payload) \
             or finding_decisions.problem(self._waiting(snap), decision, why, payload)
         if problem:
@@ -862,6 +973,9 @@ class Engine:
         resume = {"decision": decision, "why": why or "", "payload": payload or {}, "asked": asked}
         if by:
             resume["by"] = by
+        if switched.get("move_to"):
+            await self._move_session(tid, switched["move_to"], by)
+        resume.update({k: v for k, v in switched.items() if k in ("attempt", "switch_to")})
         took = choices_mod.answered(self._waiting(snap), decision, payload)
         self._crash_answer(await self._context(tid), self._waiting(snap), decision, payload)
         self._launch(tid, Command(resume=resume))
@@ -879,6 +993,15 @@ class Engine:
         targets, problem = thread_models.targets(ctx.workflow, agent, step, phase)
         if problem:
             raise EngineError(400, problem)
+        # #267 a flow runs on one connection: a model of another one is refused, never used
+        if model is not None and not conn_mod.same(ctx.connection, model):
+            if conn_mod.is_session(ctx.connection):
+                raise EngineError(400, f"this flow runs on {conn_mod.label(ctx.connection)}: keel's models do not run its steps.",
+                                  "The connected session's own model does the work; start a new flow to use another connection.")
+            raise EngineError(400, f"this flow runs on {conn_mod.label(ctx.connection)}: {conn_mod.model_label(model)} is on "
+                                   "another connection.",
+                              f"Pick one of {conn_mod.LABELS.get(ctx.connection.get('provider'), 'its')} models, or start a new "
+                              "flow on the other connection.")
         body = json.loads(row["body"])
         models, picks = thread_models.apply(ctx.models, body.get("model_picks") or {}, targets, model)
         body["models"], body["model_picks"] = models, picks
@@ -889,14 +1012,15 @@ class Engine:
             # the new model's login or API key (the api sends the thread's with it): kept in memory only, as at the start
             await self.set_keys(tid, {**self.keys.get(tid, {}), **keys})
         ctx.emit("thread.models", data={"changed": targets, "model": model})
-        return {"thread_id": tid, "changed": targets, **thread_models.view(models, picks, ctx.workflow, ctx.root)}
+        return {"thread_id": tid, "changed": targets,
+                **thread_models.view(models, picks, ctx.workflow, ctx.root, ctx.connection)}
 
     async def models_of(self, tid: str) -> dict:
         """0.18.64 the flow's model table: the default, each agent's, each agent step's model now, the person's picks."""
         row = await self._row(tid)
         ctx = await self._context(tid)
         return {"thread_id": tid, **thread_models.view(ctx.models, json.loads(row["body"]).get("model_picks") or {}, ctx.workflow,
-                                                     ctx.root)}
+                                                     ctx.root, ctx.connection)}
 
     async def set_mode(self, tid: str, mode: str, by: str | None = None) -> dict:
         """Changes the thread's run mode (runtime/run_mode.py) during a run: stored with the thread's settings, used from
@@ -1206,6 +1330,10 @@ class Engine:
                 pass
         ctx.done_calls.clear()
         ctx.auto_seen.clear()
+        from . import switches
+
+        await switches.rewound(self, tid)       # #267 a later visit of a switched step needs a new answer
+        ctx.switch_keys.clear()
         await ctx.memory.clear()          # a rewind goes back on purpose: agents start fresh from there
         # The code goes back with the flow: otherwise the next step would see commits from the abandoned branch.
         if goes_back:
