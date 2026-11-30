@@ -12,10 +12,12 @@ agents?** keel is a tool an agent connects to; it is not there to manage agents.
 - **The mod works against a full running keel.** Install, brief, status line, band, pane, Approve, `/keel`, keel-gate
   (T3 refused, T2 asks, `.env` refused) and the History lines all did what the README says, in a real Claude Code 2.1.327
   session.
-- **keel-gate is cheap**: a check takes **21 ms** (median of 30 calls, max 32 ms), so it adds nothing a person or the
-  model would notice. Starting the mod's MCP server takes about 1 s once per session.
-- **For several agents**: three Claude Code sessions on one project at the same time were all judged and all recorded in
-  History (`ls`-like call allowed, `DROP TABLE` and `.env` refused, a push asked), with no error.
+- **keel-gate is cheap**: a check takes **about 25 ms** (direct MCP calls of `keel_gate_check`, 30 calls: median 21 ms, max
+  32 ms; a second measurement by the reviewer gave medians of 24–28 ms; the first call of a cold keel can take about
+  140 ms). That adds nothing a person or the model would notice. Starting the mod's MCP server takes about 1 s once per
+  session.
+- **For several agents**: three non-interactive (`claude -p`) Claude Code sessions on one project at the same time were all
+  judged and all recorded in History (a test command allowed, `DROP TABLE` and `.env` refused), with no error.
 - **4 bugs filed** ([#281](https://github.com/MiladNalbandi/keel-v2/issues/281),
   [#282](https://github.com/MiladNalbandi/keel-v2/issues/282), [#283](https://github.com/MiladNalbandi/keel-v2/issues/283),
   [#285](https://github.com/MiladNalbandi/keel-v2/issues/285)): wording, the pane, and two History labels.
@@ -80,7 +82,7 @@ The History screenshots show the calls of screenshots 4–6.
   change during the session, so the prompt cache holds. The pane and `/keel status` give the *person* what waits, next
   to the chat they already use.
 - **More efficient**: keel-gate stops the calls that would cost the most to undo (T3), asks for the hard-to-undo ones (T2)
-  and keeps secrets out of the conversation, for 21 ms a call. The model is told once that a refusal is final, so it does
+  and keeps secrets out of the conversation, for about 25 ms a call. The model is told once that a refusal is final, so it does
   not burn tokens trying another way (the brief and every refusal say so; with a real model this still has to be seen).
 - **Next to other agents**: several sessions share one keel; each call is a History line under the client's name, so the
   person sees all of them in one place.
