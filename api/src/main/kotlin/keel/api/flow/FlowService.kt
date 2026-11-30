@@ -264,9 +264,14 @@ class FlowService(
                 "Raise the cap, or start the flow on the cheaper model's connection.")
             models.keys.toList().forEach { models[it] = s.cheaperModel }
         }
-        // 0.18.46 local models only: the models this workflow's agents run on (and the cheaper one, when a cap may switch to it)
-        keel.api.settings.LocalOnly.check(s, used.map { models[it] ?: models.getValue("default") } + models.getValue("default") +
-            listOfNotNull(s.cheaperModel.takeIf { s.onCap == "cheaper" }), "this flow's agents")
+        // 0.18.46 local models only. #267 every model call of the flow runs on its connection (the engine pins each step's
+        // model to it), so the connection decides where the code goes: its model is checked (a session flow: as before)
+        if (conn["kind"] == "api") {
+            @Suppress("UNCHECKED_CAST")
+            val cm = conn["model"] as? Map<String, Any?>
+            keel.api.settings.LocalOnly.check(s, listOf(Model(conn["provider"] as String, "api", cm?.get("model") as? String ?: "")),
+                "this flow's connection (${FlowConnections.label(conn)})")
+        }
 
         val allow = mcp.allow(pid)
         val steps = wf.steps.map { st ->
@@ -296,7 +301,7 @@ class FlowService(
             capNote = notes.takeIf { it.isNotEmpty() }?.joinToString(" "),
             estimate = est?.path("tokens")?.asLong(0)?.takeIf { it > 0 },
             otherProjects = projects.rows().filter { it.id != pid }.map { OtherProject(it.id, it.name, it.root) },
-            connection = conn, readyConnections = conns.ready(s.defaultModel),
+            connection = conn, readyConnections = conns.ready(s.defaultModel, s.localOnly),
         )
     }
 
@@ -911,11 +916,24 @@ class FlowService(
         }
         @Suppress("UNCHECKED_CAST")
         val own = conns.keys(mapper.convertValue(conn, Map::class.java) as Map<String, Any?>)
-        val sw = conn.path("switch").path("to")
-        @Suppress("UNCHECKED_CAST")
-        val switched = if (sw.isObject) conns.keys(mapper.convertValue(sw, Map::class.java) as Map<String, Any?>) else emptyMap()
-        return own + switched + conns.withoutConnectionKeys(contributedKeys(pid)) + mcpEnvKeys(s.mcp)
+        // a person's switch's keys never join these: they go apart, for that approval only (switchKeysForThread)
+        return own + conns.withoutConnectionKeys(contributedKeys(pid)) + mcpEnvKeys(s.mcp)
     }
+
+    /** #267 the keys of the flow's live switch (an approval the engine says is active), by its attempt; null: none. */
+    private fun switchKeysForThread(tid: String): Map<String, Map<String, String>>? {
+        val sw = runCatching { engine.thread(tid).path("connection").path("switch") }.getOrNull() ?: return null
+        val attempt = sw.path("attempt").asText("")
+        val to = sw.path("to")
+        if (attempt.isBlank() || !to.isObject) return null
+        @Suppress("UNCHECKED_CAST")
+        val keys = conns.keys(mapper.convertValue(to, Map::class.java) as Map<String, Any?>)
+        return keys.takeIf { it.isNotEmpty() }?.let { mapOf(attempt to it) }
+    }
+
+    /** #267 a flow from before one connection per flow (its models each on their own provider). */
+    private fun isLegacy(tid: String): Boolean =
+        runCatching { engine.thread(tid).path("connection").path("kind").asText("legacy") }.getOrDefault("legacy") == "legacy"
 
     /**
      * 0.18.64 the env values of the project's MCP servers, as "mcp_env:<server>:<NAME>": the engine keeps them in memory
@@ -936,7 +954,7 @@ class FlowService(
         val running = (jdbc.queryForList("SELECT id FROM threads WHERE status = 'running'", String::class.java) + waitingSwitch).distinct()
         var n = 0
         for (tid in running) {
-            runCatching { engine.continueThread(tid, keysForThread(tid).takeIf { it.isNotEmpty() }, rootNow(tid)) }
+            runCatching { engine.continueThread(tid, keysForThread(tid).takeIf { it.isNotEmpty() }, rootNow(tid), switchKeysForThread(tid)) }
                 .onSuccess { save(tid, it); n++ }
                 .onFailure { log.warn("could not continue thread {} after a restart: {}", tid, it.message) }
         }
@@ -958,13 +976,24 @@ class FlowService(
         // #267 the ready API connections go along (a person's switch picks one of them), and the keys of the one an
         // answer names (only a person's answer may: the engine checks `person`)
         val pid = threadProject(tid)
-        val ready = pid?.let { conns.ready(settings.effective(it).defaultModel) }.orEmpty()
-        val target = (payload?.get("switch_to") as? String)?.let { n -> ready.firstOrNull { FlowConnections.name(it) == n } }
-        val keys = (keysForThread(tid) + (target?.let { conns.keys(it) } ?: emptyMap())).takeIf { it.isNotEmpty() }
+        val ps = pid?.let { settings.effective(it) }
+        val ready = ps?.let { conns.ready(it.defaultModel, it.localOnly) }.orEmpty()
+        // the target's keys go only with a person's approved switch to a connection the question lists, apart from the
+        // flow's own keys (the engine keeps them for that approval alone and drops them when it refuses the answer)
+        val waiting = runCatching { engine.thread(tid).path("waiting") }.getOrNull()
+        val choice = payload?.get("choice") as? String
+        val switching = person && decision == "approve" &&
+            (choice == "switch" || (choice == null && waiting?.path("pending")?.asText() == "needs_switch"))
+        val offered = waiting?.path("targets")?.map { it.path("name").asText() }.orEmpty().toSet()
+        val target = if (!switching) null else (payload?.get("switch_to") as? String)?.takeIf { it in offered }
+            ?.let { n -> ready.firstOrNull { FlowConnections.name(it) == n } }
+        val targetKeys = target?.let { conns.keys(it) }?.takeIf { it.isNotEmpty() }
+        val keys = keysForThread(tid).takeIf { it.isNotEmpty() }
         // The gate's notification is done once the engine took the answer; one that arrives meanwhile (the next gate) stays.
         val open = notifications.openGateId(tid)
         val state = engine.resume(tid, mapOf("decision" to decision, "why" to why, "payload" to payload, "keys" to keys,
-            "root" to rootNow(tid), "by" to by, "person" to person, "ready_connections" to ready).filterValues { it != null })
+            "root" to rootNow(tid), "by" to by, "person" to person, "ready_connections" to ready,
+            "target_keys" to targetKeys, "switch_keys" to switchKeysForThread(tid)).filterValues { it != null })
         save(tid, state)
         if (open != null) notifications.markDone(tid, open)
         threadProject(tid)?.let { hub.publish(it, "project.changed", mapOf("id" to it)) }
@@ -1018,7 +1047,8 @@ class FlowService(
         if (body.agent.isNullOrBlank() && body.step.isNullOrBlank()) throw BadRequest("Say which agent or which step", "Send { agent } or { step }, and model.")
         val model = body.model?.checked()
         if (model != null) LocalOnly.check(settings.effective(pid), listOf(model), "this flow's ${body.step ?: body.agent}")
-        val keys = model?.let { keysForThread(tid) + keysFor(listOf(it)) }?.takeIf { it.isNotEmpty() }
+        // #267 a flow on one connection: the engine pins the model to it, and no other provider's login joins its keys
+        val keys = model?.let { keysForThread(tid) + (if (isLegacy(tid)) keysFor(listOf(it)) else emptyMap()) }?.takeIf { it.isNotEmpty() }
         val state = engine.setThreadModels(tid, mapOf("agent" to body.agent, "step" to body.step, "phase" to body.phase,
             "model" to model, "keys" to keys).filterValues { it != null })
         threadProject(tid)?.let { hub.publish(it, "project.changed", mapOf("id" to it)) }
@@ -1089,7 +1119,7 @@ class FlowService(
         val default = conns.resolve(null, null, s.defaultModel, null)
         return mapOf(
             "default" to default + ("name" to FlowConnections.name(default)) + ("not_ready" to conns.notReady(default)),
-            "ready" to conns.ready(s.defaultModel).map { it + ("name" to FlowConnections.name(it)) },
+            "ready" to conns.ready(s.defaultModel, s.localOnly).map { it + ("name" to FlowConnections.name(it)) },
             "agents" to agents.list(pid).filter { it.enabled }.map { mapOf("agent" to it.id, "provider" to it.model.provider, "model" to it.model.model) },
         )
     }

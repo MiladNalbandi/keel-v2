@@ -768,9 +768,14 @@ class Compiler(AgentMixin, FindingsMixin, CodeMixin, GateMixin):
         return self._pinned(state, step, m)
 
     def _switch_of(self, state: FlowState, step: Step) -> dict | None:
-        """A person's open one-step switch for this step (runtime/switches.py), or None."""
+        """A person's open one-step switch for this step (runtime/switches.py), or None. Only an approval keel took itself
+        counts: its attempt has keys in ctx.switch_keys (switches.check, or the api again after a restart for an active
+        row). A `switch` in the state from anywhere else (a caller's start data, a checkpoint from before a rewind) is
+        nothing."""
         sw = (state.get("data") or {}).get("switch")
-        return sw if isinstance(sw, dict) and sw.get("step") == step.id and sw.get("to") else None
+        if not (isinstance(sw, dict) and sw.get("step") == step.id and sw.get("to")):
+            return None
+        return sw if str(sw.get("attempt") or "") in self.ctx.switch_keys else None
 
     def _dispatch(self, state: FlowState, step: Step, model: dict | None) -> tuple[dict, dict]:
         """#267 the one guard right before a model call of this flow (an agent call, a re-ask, the librarian repair,

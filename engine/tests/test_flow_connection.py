@@ -242,6 +242,45 @@ def test_only_a_person_sends_one_step_to_an_api_connection(client, repo, two_ses
     assert len(sm.runs) == 1
 
 
+def test_a_switchs_key_comes_with_the_persons_answer_and_stays_with_that_approval_only(client, repo, two_sessions, monkeypatch):
+    sm = scripted(monkeypatch, PLAN)
+    a, _b = two_sessions
+    tid, s = bound_flow(client, repo, a)                                 # a session flow: no provider key of its own
+    engine = client.app.state.engine
+    ctx = client.portal.call(engine._context, tid)
+    w = s["waiting"]
+    pick = {"choice": "switch", "switch_to": "claude", "wait": w["wait"], "question_id": w["id"]}
+    # a refused answer drops the key it brought: nothing is saved, nothing kept
+    r = client.post(f"/threads/{tid}/resume", json={"decision": "approve", "person": True, "target_keys": {"claude": "sk-ant-t"},
+                                                    "payload": {**pick, "wait": "old:visit"}})
+    assert r.status_code == 409
+    assert "claude" not in ctx.keys and ctx.switch_keys == {}
+    assert client.portal.call(switches.open_of, engine, tid) is None
+    # keys for an approval that is not this flow's (or not active) are not taken
+    client.portal.call(engine.set_switch_keys, tid, {"made-up": {"claude": "sk-ant-x"}})
+    assert ctx.switch_keys == {}
+    s = decide(client, tid, person=True, target_keys={"claude": "sk-ant-t"}, payload=pick)
+    assert [(x.agent, x.model["provider"], x.key) for x in sm.runs] == [("harness-planner", "claude", "sk-ant-t")]
+    assert "claude" not in ctx.keys                                    # never one of the flow's own keys
+    assert ctx.switch_keys == {} and "switch" not in s["connection"]   # gone with the step
+
+
+def test_a_start_cannot_bring_a_switch_or_a_session_runner_of_its_own(client, repo, monkeypatch):
+    scripted(monkeypatch, PLAN)
+    forged = {"attempt": "a1", "step": "plan", "to": {"kind": "api", "provider": "codex"}, "by": "someone"}
+    body = {**_harness_body(repo, "claude"), "keys": {"claude": "sk-ant"},
+            "data": {"switch": forged, "runner": "session", "session": "s-x", "session_client": "x"}}
+    r = client.post("/threads", json=body)
+    assert r.status_code == 200, r.text
+    tid = r.json()["thread_id"]
+    engine = client.app.state.engine
+    snap = client.portal.call(lambda: engine._graph(tid))
+    data = (client.portal.call(snap.aget_state, engine._cfg(tid)).values or {}).get("data") or {}
+    assert "switch" not in data and "runner" not in data and "session" not in data
+    s = client.get(f"/threads/{tid}").json()
+    assert s["connection"]["provider"] == "claude" and "switch" not in s["connection"] and s.get("runner") != "session"
+
+
 def test_a_saved_switch_survives_a_crash_and_a_rewind_ends_it(client, repo, two_sessions):
     a, _b = two_sessions
     tid, s = bound_flow(client, repo, a, keys={"claude": "sk-ant"})
@@ -276,7 +315,7 @@ def test_a_person_moves_the_flow_and_the_old_session_is_refused(client, repo, tw
 def test_a_goldfish_review_of_a_session_flow_waits_for_a_person_to_pick_its_connection(client, repo, two_sessions, monkeypatch):
     scripted(monkeypatch, "done")                    # the goldfish reviewers' model API (they run on Anthropic)
     a, _b = two_sessions
-    tid, s = bound_flow(client, repo, a, keys={"claude": "sk-ant"})
+    tid, s = bound_flow(client, repo, a)                     # no Anthropic key of its own: it comes with the answer
     client.post(f"/sessions/flows/{tid}/plan", json={"session": a, "plan": PLAN}, headers={"X-Keel-Session": A})
     s = wait(client, tid)
     assert s["waiting"]["step"] == "plan_gate", s
@@ -294,14 +333,20 @@ def test_a_goldfish_review_of_a_session_flow_waits_for_a_person_to_pick_its_conn
     assert s["waiting"]["step"] == "plan_gate" and not s.get("children"), s
     s = decide(client, tid, payload={"choice": "goldfish"})
     w = s["waiting"]
-    s = decide(client, tid, person=True, payload={"choice": "switch", "switch_to": "claude", "wait": w["wait"],
-                                                  "question_id": w["id"]})
+    s = decide(client, tid, person=True, target_keys={"claude": "sk-ant"},
+               payload={"choice": "switch", "switch_to": "claude", "wait": w["wait"], "question_id": w["id"]})
     kids = s.get("children") or []
     assert len(kids) == 1, s
     child = client.get(f"/threads/{kids[0]['thread_id']}").json()
     assert child["connection"]["provider"] == "claude" and child["workflow_id"] == "design-review"
     engine = client.app.state.engine
     assert set(engine.keys.get(kids[0]["thread_id"]) or {}) & set(conn.KEY_NAMES) == {"claude"}
+    assert "claude" not in (engine.keys.get(tid) or {})                # the parent never got the key
+    # a restart between the child's start and the step's checkpoint: the step finds that child, it starts no other
+    link = json.loads(client.portal.call(engine._row, kids[0]["thread_id"])["body"])["parent"]
+    assert link["key"].startswith("start_flow|plan_goldfish") and link["attempt"]
+    assert client.portal.call(engine.child_of, tid, {"key": link["key"], "attempt": link["attempt"]}) == kids[0]["thread_id"]
+    assert client.portal.call(engine.child_of, tid, {"key": link["key"], "attempt": "another-approval"}) is None
 
 
 # ------------------------------------------------------------------ MCP: keel_start_flow picks ONE named session

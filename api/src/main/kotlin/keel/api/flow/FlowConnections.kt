@@ -169,7 +169,8 @@ class FlowConnections(
     fun withoutConnectionKeys(keys: Map<String, String>): Map<String, String> = keys.filterKeys { it !in KEY_NAMES }
 
     /** The API connections that are set up now, each with its default model: the targets a person may pick. */
-    fun ready(defaultModel: Model? = null): List<Map<String, Any?>> = API_PROVIDERS.filter { it != "fake" }.flatMap { p ->
+    fun ready(defaultModel: Model? = null, localOnly: Boolean = false): List<Map<String, Any?>> =
+        API_PROVIDERS.filter { it != "fake" && (!localOnly || it in keel.api.settings.LocalOnly.ALLOWED) }.flatMap { p ->
         if (p == "local") {
             // #267 every server is a connection of its own; its model: the default when it is on it, else the first one
             // the server lists (a server that lists none does not answer: not ready, not offered)

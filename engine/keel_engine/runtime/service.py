@@ -230,6 +230,7 @@ class Engine:
                             connection=dict(body.get("connection") or conn_mod.LEGACY),
                             ready_connections=list(self.ready.get(tid, [])))
         ctx.spawn = lambda workflow_id, seed, link, tid=tid: self.start_child(tid, workflow_id, seed, link)
+        ctx.find_child = lambda link, tid=tid: self.child_of(tid, link)
         ctx.on_switch_closed = lambda attempt: self._switch_closed(attempt)       # #267 runtime/switches.py
         ctx.set_rules = lambda mode, by, tid=tid: self._store_rules_mode(tid, mode, by)   # 0.40 (#201) the loop guard
         ctx.synced_base = body.get("synced_base")      # 0.18.64 keel_branch_sync moved where the branch's work starts
@@ -601,6 +602,18 @@ class Engine:
         except Exception:                                   # the flow's own end never fails because of the backlog
             log.exception("hunt link for %s", ctx.title)
 
+    async def child_of(self, parent: str, link: dict) -> str | None:
+        """#267 the child a step of [parent] already started for this link (its key, and the person's approval when one
+        chose the child's connection), newest first; None: none yet."""
+        if not link.get("key"):
+            return None
+        async with self.conn.execute(
+                "select thread_id from keel_threads where json_extract(body, '$.parent.thread_id') = ? and "
+                "json_extract(body, '$.parent.key') = ? and coalesce(json_extract(body, '$.parent.attempt'), '') = ? "
+                "order by created_at desc limit 1", (parent, link["key"], str(link.get("attempt") or ""))) as cur:
+            row = await cur.fetchone()
+        return row[0] if row else None
+
     async def start_child(self, parent: str, workflow_id: str, seed: dict, link: dict) -> str:
         """start_flow: a new thread of another workflow on the parent's project, with the parent's models, settings and
         logins, and a seed (title, request, recipe, symptoms, evidence, inline acs with their status, needs_e2e, no_gates). It starts the way POST /threads
@@ -658,7 +671,12 @@ class Engine:
                               "A person chooses an API connection for it first (the plan gate asks).")
         child["connection"] = conn
         child["ready_connections"] = list(self.ready.get(parent) or [])
-        child_keys = conn_mod.dispatch_keys(conn, self.keys.get(parent))
+        # the parent's own keys; a child on the connection a person chose gets that approval's keys (never the parent's)
+        src = dict(self.keys.get(parent) or {})
+        attempt = str(link.get("attempt") or "") if isinstance(link, dict) else ""
+        if attempt and parent in self.ctxs:
+            src.update(self.ctxs[parent].switch_keys.get(attempt, {}))
+        child_keys = conn_mod.dispatch_keys(conn, src)
         child.update(root=row["root"], workflow=wf, title=str(seed.get("title") or row["title"])[:200], acs=acs or None,
                      request=request, parent=link, keys=child_keys,
                      data={"seed": seed, **{k: seed[k] for k in ("recipe", "symptoms", "evidence", "stale", "needs_e2e", "no_gates")
@@ -676,6 +694,8 @@ class Engine:
         what its parent (or the person) gave it. Local model ids become <server>/<model> here, so a server added later
         does not change which one a bare id meant."""
         data = dict(body.get("data") or {})
+        # #267 engine-owned state never comes from a caller: a person's switch is only what switches.check approved
+        data.pop("switch", None)
         models = dict(body.get("models") or {})
         keys = body.get("keys") or {}
         raw = body.get("connection")
@@ -705,6 +725,9 @@ class Engine:
                 conn = session_service.check_start(self, body["project_id"], conn)
             data.update(runner="session", session=conn["session"], session_client=conn.get("client") or data.get("session_client"))
         else:
+            # who runs the steps comes from the checked connection only: an API connection has no session runner
+            for k in ("runner", "session", "session_client"):
+                data.pop(k, None)
             for k, m in list(models.items()):
                 if isinstance(m, dict):
                     models[k] = conn_mod.canonical_local(m, keys)
@@ -778,13 +801,15 @@ class Engine:
         conn_now = dict(ctx_now.connection or conn_mod.LEGACY)
         conn_now["label"] = conn_mod.label(conn_now)
         conn_now["name"] = conn_mod.name(conn_now)
-        sw = data_now.get("switch")
-        if isinstance(sw, dict) and sw.get("to"):
-            conn_now["switch"] = {"attempt": sw.get("attempt"), "step": sw.get("step"), "to": sw["to"],
-                                  "label": conn_mod.label(sw["to"]), "by": sw.get("by")}
-        else:
-            from . import switches
+        from . import switches
 
+        sw = data_now.get("switch")
+        # only an approval that is active (its row accepted or open) counts: never a switch the state carries otherwise
+        live = await switches.active(self, tid, str(sw.get("attempt") or "")) if isinstance(sw, dict) and sw.get("to") else None
+        if live:
+            conn_now["switch"] = {"attempt": live["attempt"], "step": live["step"], "to": live["to"],
+                                  "label": conn_mod.label(live["to"]), "by": sw.get("by")}
+        else:
             accepted = await switches.open_of(self, tid)
             if accepted:
                 conn_now["switch"] = {**accepted, "label": conn_mod.label(accepted["to"])}
@@ -957,6 +982,17 @@ class Engine:
             w.claimed = None
         ctx.emit("connection.moved", data={"from": old.get("session"), "to": sid, "client": s.client, "by": by or "a person"})
 
+    async def set_switch_keys(self, tid: str, by_attempt: dict) -> None:
+        """#267 the keys of a person's live switch again (after a restart), by attempt: taken only for an approval of this
+        flow that is still active (accepted or open), and only that approval's target's keys (never the flow's own)."""
+        from . import switches
+
+        ctx = await self._context(tid)
+        for attempt, keys in (by_attempt or {}).items():
+            row = await switches.active(self, tid, str(attempt))
+            if row and isinstance(keys, dict):
+                ctx.switch_keys[str(attempt)] = conn_mod.dispatch_keys(row["to"], keys)
+
     async def set_keys(self, tid: str, keys: dict) -> None:
         """Logins are kept in memory only (never stored), so after an engine restart the api sends them again.
         0.18.64 an "mcp_env:<server>:<NAME>" entry is an MCP server's env value: it goes to the servers, not the logins."""
@@ -975,16 +1011,16 @@ class Engine:
 
     async def resume(self, tid: str, decision: str, why: str | None, payload: dict | None,
                      question_id: str | None = None, by: str | None = None, person: bool = False,
-                     via: dict | None = None) -> dict:
+                     via: dict | None = None, target_keys: dict | None = None) -> dict:
         """`by` names who answers when it is not at keel's own screens (the Supervisor in process; the api's Slack plugin, with
         the internal token: slack:<who>); the step's gate.decided events carry it (ThreadContext.answer_by)."""
         # The checks below await; without the lock two calls both pass "not running" and start two drivers on one thread.
         async with self._resuming.setdefault(tid, asyncio.Lock()):
-            return await self._resume(tid, decision, why, payload, question_id, by, person, via)
+            return await self._resume(tid, decision, why, payload, question_id, by, person, via, target_keys)
 
     async def _resume(self, tid: str, decision: str, why: str | None, payload: dict | None,
                       question_id: str | None = None, by: str | None = None, person: bool = False,
-                      via: dict | None = None) -> dict:
+                      via: dict | None = None, target_keys: dict | None = None) -> dict:
         """`person`: the api's word that a person answers on keel's own screens (a switch needs it). `via`: set only
         inside the engine (session_service.report: {"session": id}); a session's report never comes another way."""
         # The question the answer is for: a field, or `payload.question_id` (the api passes the payload through as it is).
@@ -1019,12 +1055,13 @@ class Engine:
                               "Call keel_session_next: it hands out your own work orders.")
         from . import switches
 
-        switched = await switches.check(self, tid, waiting_now or {}, decision, {**(payload or {}), **({"by": by} if by else {})},
-                                        person)
+        # the answer is checked first: a switch's approval is saved (and its keys kept) only for an answer that is taken
         problem = answer_problem(self._waiting(snap), decision, why, payload) \
             or finding_decisions.problem(self._waiting(snap), decision, why, payload)
         if problem:
             raise EngineError(400, *problem)
+        switched = await switches.check(self, tid, waiting_now or {}, decision, {**(payload or {}), **({"by": by} if by else {})},
+                                        person, target_keys)
         await self._set_status(tid, "running")
         await self._import_legacy_unlocks(tid)
         from . import session_service

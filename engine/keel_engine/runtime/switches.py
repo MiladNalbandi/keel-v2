@@ -36,6 +36,8 @@ SWITCH, MOVE = "switch", "move"
 def _choice(waiting: dict, decision: str, payload: dict) -> str | None:
     """The person-only choice this answer makes, or None (keep waiting, stop, cancel, try again need nobody special)."""
     choice = (payload or {}).get("choice")
+    if decision != "approve":
+        return None             # a reject never approves another connection (nothing is saved, no key is kept)
     allowed = [str(c) for c in waiting.get("person_choices") or []]
     if choice in allowed:
         return str(choice)
@@ -45,7 +47,8 @@ def _choice(waiting: dict, decision: str, payload: dict) -> str | None:
     return None
 
 
-async def check(engine, tid: str, waiting: dict, decision: str, payload: dict | None, person: bool) -> dict:
+async def check(engine, tid: str, waiting: dict, decision: str, payload: dict | None, person: bool,
+                target_keys: dict | None = None) -> dict:
     """The extra fields of a person's switch for the resume ({attempt, switch_to} or {move_to}), after every check;
     {} for an answer that is not a switch. Raises EngineError: 403 not a person, 409 another visit or not ready, 400 a
     target the question did not offer."""
@@ -81,7 +84,10 @@ async def check(engine, tid: str, waiting: dict, decision: str, payload: dict | 
     target = next((c for c in ctx.ready_connections if conn_mod.name(c) == name), None)
     if not target:
         raise EngineError(409, f"The connection {name} is not ready now.", "Add its key in Settings › Models & keys, then answer again.")
-    why = conn_mod.ready(target, ctx.keys)
+    # the target's keys come with this answer only (the api sends them for a person's switch): they are checked here and
+    # kept for this approval alone, never with the flow's own keys
+    keys = {**ctx.keys, **(target_keys or {})}
+    why = conn_mod.ready(target, keys)
     if why:
         raise EngineError(409, why, "Add its key in Settings › Models & keys, then answer again.")
     attempt = uuid.uuid4().hex[:16]
@@ -91,7 +97,7 @@ async def check(engine, tid: str, waiting: dict, decision: str, payload: dict | 
         (attempt, tid, waiting.get("wait"), waiting.get("step"), SWITCH, json.dumps(target), by,
          json.dumps({"decision": decision, "payload": payload}), utc_iso(), "accepted"))
     await engine.conn.commit()
-    ctx.switch_keys[attempt] = conn_mod.dispatch_keys(target, ctx.keys)
+    ctx.switch_keys[attempt] = conn_mod.dispatch_keys(target, keys)
     return {"attempt": attempt, "switch_to": target}
 
 
@@ -105,6 +111,14 @@ async def rewound(engine, tid: str) -> None:
     await engine.conn.execute("update keel_thread_switches set state = 'rewound' where thread_id = ? and state in "
                               "('accepted', 'open')", (tid,))
     await engine.conn.commit()
+
+
+async def active(engine, tid: str, attempt: str) -> dict | None:
+    """This flow's approval [attempt] while it is active (accepted or open): {attempt, step, to, state}, else None."""
+    async with engine.conn.execute("select attempt, step, target, state from keel_thread_switches where thread_id = ? "
+                                   "and attempt = ? and state in ('accepted', 'open')", (tid, attempt)) as cur:
+        row = await cur.fetchone()
+    return {"attempt": row[0], "step": row[1], "to": json.loads(row[2]), "state": row[3]} if row else None
 
 
 async def open_of(engine, tid: str) -> dict | None:

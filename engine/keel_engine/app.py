@@ -262,6 +262,11 @@ class Resume(BaseModel):
     by: str | None = None                # who answers from outside keel's screens: only slack:<who> (the api's Slack plugin) is kept
     person: bool = False                 # #267 the api: a person answers on keel's own screens (never an MCP client)
     ready_connections: list[dict[str, Any]] | None = None   # #267 the API connections that are ready now
+    # #267 the keys of the connection a person's switch names (only with that answer): kept for the approved attempt
+    # only, never with the flow's own keys; a refused answer drops them
+    target_keys: dict[str, str] | None = None
+    # #267 the keys of a live switch again after a restart, by attempt (taken only for an active approval of this flow)
+    switch_keys: dict[str, dict[str, str]] | None = None
 
 
 class FinishByHand(BaseModel):
@@ -293,6 +298,7 @@ class Continue(BaseModel):
     keys: dict[str, str] | None = None   # the thread's logins (the engine keeps them in memory only)
     root: str | None = None
     ready_connections: list[dict[str, Any]] | None = None   # #267 as Resume
+    switch_keys: dict[str, dict[str, str]] | None = None    # #267 as Resume
 
 
 class DocumentBody(BaseModel):
@@ -627,11 +633,13 @@ def create_app(bus: EventBus | None = None, *, resume_running: bool = True) -> F
             await engine(request).set_keys(tid, body.keys)
         if body.ready_connections is not None:
             await engine(request).set_ready(tid, body.ready_connections)
+        if body.switch_keys:
+            await engine(request).set_switch_keys(tid, body.switch_keys)
         await engine(request).set_root(tid, body.root)
         # never "supervisor" or "keel": nobody can claim from outside that keel's own side answered (tests/test_supervisor_seams.py)
         by = body.by if body.by and body.by.startswith("slack:") else None
         return await engine(request).resume(tid, body.decision, body.why, body.payload, body.question_id, by,
-                                            person=bool(body.person))
+                                            person=bool(body.person), target_keys=body.target_keys)
 
     @app.post("/threads/{tid}/mode")
     async def post_mode(tid: str, body: ModeBody, request: Request):
@@ -658,6 +666,8 @@ def create_app(bus: EventBus | None = None, *, resume_running: bool = True) -> F
     async def post_continue(tid: str, body: Continue, request: Request):
         if body.ready_connections is not None:
             await engine(request).set_ready(tid, body.ready_connections)
+        if body.switch_keys:
+            await engine(request).set_switch_keys(tid, body.switch_keys)
         return await engine(request).continue_after_restart(tid, body.keys, body.root)
 
     @app.get("/threads-to-continue")

@@ -214,10 +214,15 @@ class CodeMixin:
                 exc.action = {"kind": "start_flow", "flow": flow}
                 raise exc
             link["connection"] = sw["to"]
+            link["attempt"] = str(sw.get("attempt") or "")
         key = f"start_flow|{step.id}|{(item or {}).get('id', '')}"
+        link["key"] = key
         try:
             # A node that runs again (try again after a later failure in the same step) must not start a second child.
-            child = ctx.done_calls.get(key) or await ctx.spawn(flow, seed, link)
+            # #267 nor after a restart between the child's start and this step's checkpoint: the child row carries this
+            # link (the step, this key, the person's approval), so the next run finds it instead of starting another.
+            found = getattr(ctx, "find_child", None)
+            child = ctx.done_calls.get(key) or (await found(link) if found else None) or await ctx.spawn(flow, seed, link)
         except Exception as exc:
             return ActionResult(False, f"Could not start the {flow} flow: {getattr(exc, 'error', None) or exc}")
         ctx.done_calls[key] = child

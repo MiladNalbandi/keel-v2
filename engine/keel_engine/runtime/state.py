@@ -114,6 +114,7 @@ class ThreadContext:
     synced_base: str | None = None
     # start_flow: async (workflow id, seed, link to this thread) -> the new thread's id (set by the Engine)
     spawn: Any = None
+    find_child: Any = None      # #267 the child a step already started (Engine.child_of): a restart never starts two
     # Run modes (runtime/run_mode.py): the id of the question a resume answers (the user's answer wins over the mode),
     # and how often keel approved each question by itself in this run (memory only; a rewind clears it).
     resume_qid: str | None = None
