@@ -96,6 +96,24 @@ describe("Start a flow: Run with (0.29)", () => {
     expect(body.options).toMatchObject({ runner: "session", intent: "feature", requested_workflow: "feature" });
   });
 
+  it("#267 a workflow the session cannot do keeps the session pick and blocks Start; back to one it can, the pick is there", async () => {
+    const user = userEvent.setup();
+    db.sessions.yegi = { ...structuredClone(connected), project: "yegi" };
+    const d = await openStart();
+    await user.selectOptions(await within(d).findByLabelText("Workflow"), "harness");
+    const run = await within(d).findByLabelText("Run with");
+    await waitFor(() => expect(within(run).getByRole("option", { name: "Connected session · claude-code (s-1)" })).toBeEnabled());
+    await user.selectOptions(run, "session:s-1");
+    await user.selectOptions(within(d).getByLabelText("Workflow"), "init");
+    expect(within(d).getByLabelText("Run with")).toHaveValue("session:s-1");
+    expect(within(d).getByTestId("sf-session-mismatch")).toHaveTextContent("cannot run on a connected session");
+    expect(within(d).getByRole("button", { name: "Start flow" })).toBeDisabled();
+    await user.selectOptions(within(d).getByLabelText("Workflow"), "harness");
+    expect(within(d).getByLabelText("Run with")).toHaveValue("session:s-1");
+    expect(within(d).queryByTestId("sf-session-mismatch")).toBeNull();
+    expect(within(d).getByRole("button", { name: "Start flow" })).toBeEnabled();
+  });
+
   it("#267 a picked session that disconnects stays picked and blocks Start; it never switches by itself", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     onTestFinished(() => { vi.useRealTimers(); });

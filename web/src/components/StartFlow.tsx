@@ -132,8 +132,9 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
   const pickedPresence = pickedSession ? sessionList.find((x) => x.id === pickedSession) ?? null : null;
   const sessionGone = !!pickedSession && (!pickedPresence || !pickedPresence.connected);
   const bySession = sessionFit && !!pickedSession;
-  // a session pick on a flow that cannot run on a session (the person changed the flow): back to the default
-  useEffect(() => { if (pickedSession && !sessionFit && runOn) setRunOn(null); }, [pickedSession, sessionFit, runOn]);
+  // a session pick on a flow that cannot run on a session (the person changed the flow): the pick stays, Start waits
+  // until the person picks another connection or a flow the session can do (keel never switches by itself)
+  const sessionMismatch = !!pickedSession && !sessionFit;
   const apiConns = conns ? [...conns.ready, ...(conns.ready.some((c) => c.name === conns.default.name) ? [] : [conns.default])] : [];
   const pickedApi = !pickedSession ? apiConns.find((c) => c.name === picked) ?? null : null;
   // the agents of this flow whose own model is on another connection: in this flow they run on the connection's model
@@ -255,6 +256,10 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
     try {
       const capTokens = parseTokens(cap);
       // 0.29 the connected session does the harness flow; a build flow runs as the harness flow with its intent
+      if (sessionMismatch) {
+        setErr({ message: `The ${wid} workflow cannot run on a connected session.`, hint: "Pick another connection in Run with, or another workflow." });
+        return;
+      }
       if (bySession && sessionGone) {
         setErr({ message: "The connected session you picked is not connected now.", hint: "Connect it again, or pick another connection in Run with." });
         return;
@@ -317,8 +322,8 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
     <Drawer title="Start a flow" onClose={onClose}
       footer={<>
         <button className="btn" type="button" onClick={onClose}>Cancel</button>
-        <button className="btn primary" type="button" onClick={() => void start()} disabled={busy || init.busy || !wid || !p || (bySession && sessionGone)}
-          title={bySession && sessionGone ? "The connected session you picked is not connected now" : undefined}>{busy ? "Starting…" : "Start flow"}</button>
+        <button className="btn primary" type="button" onClick={() => void start()} disabled={busy || init.busy || !wid || !p || (bySession && sessionGone) || sessionMismatch}
+          title={sessionMismatch ? "This workflow cannot run on the connected session you picked" : bySession && sessionGone ? "The connected session you picked is not connected now" : undefined}>{busy ? "Starting…" : "Start flow"}</button>
       </>}>
       <div className="field">
         <label htmlFor="sf-p">Project</label>
@@ -349,10 +354,17 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
             <option key={x.id} value={`session:${x.id}`}>
               Connected session · {x.client}{x.folder ? ` · ${x.folder}` : ""} ({x.id.slice(0, 8)}){x.connected ? "" : " · not connected"}
             </option>))}
+          {!sessionFit && pickedSession && (
+            <option value={`session:${pickedSession}`}>Connected session ({pickedSession.slice(0, 8)}) · not for this workflow</option>)}
           {sessionFit && pickedSession && !pickedPresence && (
             <option value={`session:${pickedSession}`}>Connected session ({pickedSession.slice(0, 8)}) · not connected</option>)}
         </select>
-        {bySession && sessionGone ? (
+        {sessionMismatch ? (
+          <span className="hint err" role="alert" data-testid="sf-session-mismatch">
+            The {wid} workflow cannot run on a connected session. keel does not switch to another connection by itself:
+            pick another connection here, or a workflow the session can do.
+          </span>
+        ) : bySession && sessionGone ? (
           <span className="hint err" role="alert" data-testid="sf-session-gone">
             The connected session you picked ({pickedSession!.slice(0, 8)}) is not connected now. keel does not switch to another
             connection by itself: connect it again, or pick another one here.
