@@ -1,6 +1,6 @@
 # One connection per flow (#267)
 
-Status: plan, round 3 (round 1 STU-177 and round 2 STU-178: changes needed). Issue: #267. Related: #212 (a goldfish review from a gate ran
+Status: plan, round 3 + the three round-3 fixes (4.9). Milad (Nov 30): fix them and build, no round 4. Issue: #267. Related: #212 (a goldfish review from a gate ran
 on the fake model).
 
 ## 1. Why
@@ -384,6 +384,69 @@ session parent: only 4.5b. A legacy parent: 4.1. A child's connection is never r
 - The api's `refuseFake` checks the connection (4.2); a `fake` connection the engine made from `KEEL_FAKE` is shown as
   such on the header, never as the provider that was asked.
 
+### 4.9 Durable answers (round 3 fixes)
+
+These rules replace the parts of 4.4 and 4.5a they touch.
+
+**a) A pause remembers its action (`state.pending`).** A node never asks a connection question in the run that found
+the need. It **returns** first, with `goto step.id` and
+
+```json
+"pending": {"step": "…", "wait": "<wait id, b>", "kind": "not_connected | keelbot_fix | goldfish_target | needs_switch",
+            "why": "…", "inputs": {…}}
+```
+
+so the action and its inputs (the KeelBot text, the goldfish seed, the targets) are in the checkpoint before anything
+is asked. The node wrapper checks `state.pending` for this step **at its top, before the step's own code**, and asks
+its question as that run's only question. The answer is handled there, before the step body runs again:
+
+- **stop** → END (`status: stopped`);
+- **try again** → `ready` again; not ready → the same `pending` with a new wait (one question per run); ready → clear
+  `pending` and **run the saved action**: `keelbot_fix` runs `_keelbot_fix` with the saved text, then the suite runs
+  again (`goto step.id`); `not_connected` runs the step body (the agent calls that finished stay done, `done_calls`);
+- **goldfish target**: the plan gate's Goldfish choice only writes `pending.kind = goldfish_target` (with the
+  targets) and returns; the next run asks the target question. Its wait id differs from the plan gate's, and it needs
+  a `switch_to` from its own target list, so the plan gate's answer can never satisfy it. **cancel** clears `pending`
+  and goes back to the plan gate.
+
+`_dispatch`'s `NotConnected` / `NeedsSwitch` are caught by the node wrapper, which only writes `pending` and returns:
+the same path whether or not the node took an answer before (the suite gate's choice is not replayed: it was
+consumed in the run that ended).
+
+**b) A wait id per visit, and a switch that survives a crash.**
+
+- **Wait id.** `question_id` names a question by step, kind and title, so it repeats on every visit. Each waiting
+  question gets `wait = "<question_id>:<checkpoint id the node run started from>"` (`Engine._waiting` adds it). A new
+  visit, a loop back, a rewind or a retry starts from another checkpoint, so it has another wait id. A person-only
+  answer must carry the wait id it was given (`payload.wait`); another one is refused (409 "this question was asked
+  again; read the new one").
+- **The approval row.** `_resume` writes `keel_thread_switches(tid, attempt, wait, step, to, by, answer, at, state)`
+  with `state = accepted` **before** it launches the run. The graph state is the truth of the scope: the node that
+  takes the answer writes `data.switch = {attempt, step, to}` in its checkpoint; the node that leaves the step clears
+  it in the checkpoint that leaves; dispatch gives the attempt's keys only while `data.switch.attempt` is the row's
+  attempt.
+- **Recovery after a crash.** At start-up the engine looks at every row with `state = accepted` (whatever the thread's
+  status says, `waiting` too), and the thread's latest checkpoint:
+  - still waiting at the row's `wait` → the answer was never consumed: the thread joins `pending` and is relaunched
+    with `Command(resume=row.answer)` once the api sends its keys (as `continue_after_restart` does for running ones);
+  - `data.switch.attempt == row.attempt` → in use: the row becomes `open`, the thread continues as a running one;
+  - neither (the flow moved on, a rewind) → the row becomes `closed`. Rows are reconciled the same way after each node
+    run. A rewind closes every row of the thread.
+- The api's `continueAfterRestart` asks the engine for these threads too (`GET /threads/recover`: running ones plus
+  ones with an accepted or open row), so their keys come back.
+
+**c) A session proves who it is.** keel's MCP server makes `secret` (32 random bytes) once per process and keeps it.
+
+- `keel_session_open {project, client, folder, secret}`: the hub stores `sha256(secret)`; the session's **id** (the
+  label on screens, in lists and in `connection.session`) is `sha256("id:" + secret)[:16]`, so knowing the id gives
+  nothing.
+- Every session call (`next`, `todo`, `plan`, `done`) sends the secret (header `X-Keel-Session`); the engine finds the
+  sender **by the secret's hash**, never by an id in the body or the path. A call without a known secret is refused
+  (401 "open the session again").
+- A session opened without a secret (an older keel's MCP server) can still serve legacy flows, but Start a flow and
+  `keel_start_flow` do not offer it for a bound flow ("update keel's MCP server").
+- After an engine restart the same MCP process opens again with the same secret, so it is the same session (same id).
+
 ## 5. Tests
 
 Engine (`tests/test_flow_connection.py`, real providers with a recording runner stub: each test asserts what the
@@ -431,6 +494,14 @@ Engine (`tests/test_flow_connection.py`, real providers with a recording runner 
     `start_thread` without `connection` derives the default's provider, without a default is refused; `kind: legacy`
     in a start is refused; a child of a legacy parent gets an API connection.
 17. **model table**: `thread_models.view` shows the pinned model with `pinned_from`, the same as `agent.started`.
+18. **durable pauses**: the KeelBot fix: not connected at the hook → `pending`, try again with the key → the hook
+    **runs** with the saved text, then the suite runs; the plan gate's Goldfish answer cannot answer the target
+    question (another wait id, no target); cancel goes back to the plan gate.
+19. **crash after an approval**: the row is written, the engine stops before the graph takes the answer → after the
+    restart the thread (status waiting) is relaunched with the saved answer and its keys; a stop after the node took it
+    → it continues with the attempt; a late answer with the wait id of an earlier visit is refused.
+20. **session secret**: two MCP clients of one project: B cannot poll, send todos or report for A's flow, even with
+    A's id; a session without a secret is not offered for a bound flow.
 
 api (Kotlin): `buildStart` with `connection` (ready / not ready → 409 / a start `model` that disagrees → 400 / cheaper
 on another connection refused / fake connection without consent refused / keys of the connection only / Copilot
@@ -483,3 +554,8 @@ Round 2 (STU-178, commit d683b705):
 | 4 | the pause reachable at every call site, one question per node run | 4.3 (`pin` pure, inspection apart from dispatch), 4.4 (`_dispatch`, `BaseException` errors, one handler in the node wrapper, `connection_wait` for a node that already took an answer), test 11 |
 | 5 | the exact local config | 4.1 "Local models" (canonical ids at the start, `dispatch_keys` with only the selected server, the guard checks the runner's bundle, contributed keys cannot set connection key names), test 6 |
 | 6 | the model table | 4.7, test 17 |
+
+Round 3 (STU-179, commit c4de5a08): 3 blockers, answered in 4.9 (a: durable continuation, b: recovery and the wait id
+per visit, c: the session secret) and tests 18–20. Point 4 (settle in the build) is checked in the build: Flow page
+and Inbox take `person` from the request identity, MCP admin cannot approve, the engine refuses outside reports, the
+gone card uses the engine's target list. Milad (Nov 30): build it, no round 4. Section 7: the proposals are used.
