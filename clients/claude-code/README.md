@@ -36,6 +36,24 @@ the calls that cannot be undone out.
 Outside keel's own flows there is no phase, so the phase rules and rule packs (a flow's) do not apply here: a call
 is judged as in Safety only. keel's flows keep their own rules.
 
+## What it looks like
+
+Real screenshots, taken from a real Claude Code 2.1.327 session with the mod loaded against keel 0.42.0 (the model was a
+scripted stand-in, so the calls are the ones the test needed; everything else is the real thing). Test report:
+[docs/test-report-claude-code-mod-0.42.0.md](../../docs/test-report-claude-code-mod-0.42.0.md).
+
+| | |
+|---|---|
+| The session's brief (`/keel brief`) | ![brief](../../docs/claude-code/01-session-brief.png) |
+| Status line, band when something waits, and the keel pane with **Approve** | ![pane](../../docs/claude-code/02-status-line-band-pane.png) |
+| `/keel status` | ![status](../../docs/claude-code/03-keel-status.png) |
+| keel-gate refuses a call that cannot be undone (T3: `DROP TABLE`) | ![T3](../../docs/claude-code/04-keel-gate-t3-drop.png) |
+| keel-gate asks you for a hard-to-undo call (T2: `git push`) | ![T2](../../docs/claude-code/05-keel-gate-t2-push-asks.png) |
+| keel-gate refuses a `.env` read | ![env](../../docs/claude-code/06-keel-gate-env-read.png) |
+| After **Approve** in the pane: the flow is running, the status line says `1 running · ⚑ 3 wait` | ![approved](../../docs/claude-code/07-pane-after-approve.png) |
+| keel's History, the "Claude Code" lines (desktop) | ![history](../../docs/claude-code/08-history-claude-code-desktop.png) |
+| The same on a phone (390 px) | ![history phone](../../docs/claude-code/09-history-claude-code-phone.png) |
+
 ## Install
 
 keel must run on this computer (`keel2 start`) and `keel2` must be on the PATH. The folder you open in Claude Code
@@ -47,8 +65,8 @@ At the prompt of a Claude Code terminal session:
 /plugin install keel --marketplace MiladNalbandi/keel-v2
 ```
 
-From a shell: `claude plugin install keel --marketplace MiladNalbandi/keel-v2`. The repository is private: GitHub
-must know you (an SSH key, or `gh auth login` then `gh auth setup-git`).
+From a shell: `claude plugin install keel --marketplace MiladNalbandi/keel-v2`. (From a private fork, GitHub must know
+you: an SSH key, or `gh auth login` then `gh auth setup-git`.)
 
 The mod starts its own `keel2 mcp --write` server. If you already added keel with `claude mcp add keel`, Claude Code
 uses that one.
