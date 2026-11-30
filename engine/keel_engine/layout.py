@@ -162,3 +162,52 @@ def hide(root: str | Path, lay: Layout | None = None) -> bool:
     if not lay.hidden:
         return False
     return git.exclude(str(root), EXCLUDE, f"keel (layout {lay.name}): keel's files stay out of git")
+
+
+# ------------------------------------------------------------------ keel_file: where a keel file really is (#246)
+
+# The parts of .keel/ agents may read and write (specs, knowledge, …); every other name (config.yml, rules/, lenses/,
+# dod.md, state, …) is keel's private part. docs/ is a `memory.dir` such as .keel/docs/knowledge.
+STORE_DOCS = frozenset({"specs", "knowledge", "adr", "RUNNING.md", "CLAUDE.md", "hunts", "hunt", "chats", "docs"})
+
+
+class KeelPathError(ValueError):
+    """A logical keel path that is not one: not under .keel/, absolute, with `..`, or leaving the store by a link."""
+
+
+def store_part(logical: str) -> str:
+    """'docs' or 'private': where `logical` (.keel/<name>/…) goes in a store."""
+    parts = logical.replace("\\", "/").split("/")
+    return "docs" if len(parts) > 1 and parts[1] in STORE_DOCS else "private"
+
+
+def _check_logical(logical: str) -> list[str]:
+    raw = str(logical).replace("\\", "/")
+    parts = raw.split("/")
+    if raw.startswith("/") or parts[0] != ".keel" or any(p in ("", ".", "..") for p in parts[1:]) or raw.startswith("~"):
+        raise KeelPathError(f"{logical!r} is not a path in keel's files (.keel/…)")
+    return parts
+
+
+def keel_file(root: str | Path, logical: str, write: bool = False) -> Path:
+    """The real file of `logical`, a path as keel names it (.keel/specs/x.md, .keel/config.yml, …), for the project at
+    `root` (or one of its flow worktrees).
+
+    legacy / export: <root>/<logical>, as before. store: <store>/docs/<rest> for the parts agents may use (STORE_DOCS),
+    <store>/private/<rest> for the others. `..`, absolute paths and links that leave the store are refused. With
+    `write`, a project keel cannot place (api down, or not a project while new projects use the store) raises
+    projects.StoreUnavailable instead of writing into the folder."""
+    from . import projects
+
+    parts = _check_logical(logical)
+    if len(parts) > 1 and parts[1] == "worktrees":
+        raise KeelPathError("keel's flow worktrees are not keel files: tools/worktrees.py base() says where they are")
+    hit = projects.store_for_write(root) if write else projects.of(root)
+    if hit is None or hit.mode != "store" or hit.store is None:
+        return Path(root).joinpath(*parts)
+    base = hit.store / store_part(logical)
+    f = base.joinpath(*parts[1:])
+    real, top = os.path.realpath(f), os.path.realpath(base)
+    if real != top and not real.startswith(top.rstrip(os.sep) + os.sep):
+        raise KeelPathError(f"{logical!r} leaves this project's keel storage")
+    return f

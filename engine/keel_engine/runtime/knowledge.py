@@ -46,8 +46,9 @@ WALK_MAX = 100_000
 
 def project_folder(root: str) -> str | None:
     """The project folder of one of keel's worktrees (<project>/.keel/worktrees/<name>), else None."""
-    r = str(root)
-    return r.split(WORKTREES, 1)[0] if WORKTREES in r + "/" and not r.endswith("/.keel/worktrees") else None
+    from ..tools import worktrees
+
+    return worktrees.project_of(str(root))
 
 
 def source(root: str, name: str) -> tuple[str, Path]:

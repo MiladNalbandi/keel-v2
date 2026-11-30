@@ -417,6 +417,10 @@ def _err(status: int, error: str, hint: str | None = None, errors: list[str] | N
     return JSONResponse(body, status_code=status)
 
 
+class StorageChanged(BaseModel):
+    id: str | None = None
+
+
 def create_app(bus: EventBus | None = None, *, resume_running: bool = True) -> FastAPI:
     bus = bus or default_bus
 
@@ -517,6 +521,14 @@ def create_app(bus: EventBus | None = None, *, resume_running: bool = True) -> F
         if getattr(request.app.state, "demo", None):
             out["demo"] = request.app.state.demo
         return out
+
+    @app.post("/projects/storage-changed")
+    async def storage_changed(body: StorageChanged):
+        """api → engine (#246): a project's storage mode changed; the next lookup asks the api again."""
+        from . import projects
+
+        projects.forget(body.id or None)
+        return {"ok": True}
 
     @app.get("/resources")
     async def resources_view():

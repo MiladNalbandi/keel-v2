@@ -954,8 +954,10 @@ def compose_starts(cmd: str, depth: int = 0) -> str:
 
 
 def in_keel_worktree(root: str | None) -> bool:
-    """Is this folder one of keel's flow worktrees (<project>/.keel/worktrees/<name>)?"""
-    return bool(root) and "/.keel/worktrees/" in str(root).replace("\\", "/").rstrip("/") + "/"
+    """Is this folder one of keel's flow worktrees (<project>/.keel/worktrees/<name>, or keel's worktrees home)?"""
+    from ..tools import worktrees
+
+    return bool(root) and worktrees.is_worktree(str(root))
 
 
 def compose_in_worktree(cmd: str, root: str | None) -> Verdict | None:
