@@ -350,7 +350,7 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
             <option key={c.name} value={c.name}>
               {c.label}{c.name === conns?.default.name && conns?.default.not_ready ? " · not connected" : ""}{c.name === conns?.default.name ? " (project default)" : ""}
             </option>))}
-          {sessionFit && sessionList.filter((x) => x.connected || x.id === pickedSession).map((x) => (
+          {sessionFit && sessionList.filter((x) => (x.connected && x.bindable !== false) || x.id === pickedSession).map((x) => (
             <option key={x.id} value={`session:${x.id}`}>
               Connected session · {x.client}{x.folder ? ` · ${x.folder}` : ""} ({x.id.slice(0, 8)}){x.connected ? "" : " · not connected"}
             </option>))}

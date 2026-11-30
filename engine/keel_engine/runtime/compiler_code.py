@@ -215,7 +215,12 @@ class CodeMixin:
                 raise exc
             link["connection"] = sw["to"]
             link["attempt"] = str(sw.get("attempt") or "")
-        key = f"start_flow|{step.id}|{(item or {}).get('id', '')}"
+        # #267 this visit's identity: the children this step (and item) started in earlier visits are in the state's
+        # checkpoint, so a retry of this visit (also after a restart) has the same key and finds its child, and a new
+        # visit (another goldfish review) gets a new key and a fresh child. Both lookups below use it.
+        item_id = (item or {}).get("id", "")
+        before = sum(1 for c in state.get("children") or [] if c.get("step") == step.id and c.get("item", "") == item_id)
+        key = f"start_flow|{step.id}|{item_id}|{before}"
         link["key"] = key
         try:
             # A node that runs again (try again after a later failure in the same step) must not start a second child.
@@ -227,7 +232,8 @@ class CodeMixin:
             return ActionResult(False, f"Could not start the {flow} flow: {getattr(exc, 'error', None) or exc}")
         ctx.done_calls[key] = child
         children = list(state.get("children") or []) + [{"thread_id": child, "workflow": flow, "step": step.id,
-                                                        "title": str(seed.get("title") or "")[:200]}]
+                                                        "title": str(seed.get("title") or "")[:200],
+                                                        **({"item": item_id} if item_id else {})}]
         ctx.emit("flow.started", step=step.id, data={"child": child, "workflow": flow, "title": seed.get("title"),
                                                      "then": step.then or "continue"})
         return ActionResult(True, f"started the {flow} flow ({child[:8]}): {seed.get('title')}", update={"children": children})

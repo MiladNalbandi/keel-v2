@@ -34,7 +34,8 @@ export function ConnectionPick({ ask, pid, busy, goldfish, onSend }: {
   const choices = ask.person_choices ?? [];
   const targets = ask.targets ?? [];
   const sessions = useSessions(choices.includes("move") && pid ? pid : null);
-  const others = (sessions.data?.sessions ?? []).filter((x) => x.connected && x.id !== ask.session);
+  // the sessions a flow may move to: connected, not this one, and able to prove who they are (the engine refuses others)
+  const others = (sessions.data?.sessions ?? []).filter((x) => x.connected && x.bindable !== false && x.id !== ask.session);
   const [to, setTo] = useState("");
   const [moveTo, setMoveTo] = useState("");
   const target = to || targets[0]?.name || "";

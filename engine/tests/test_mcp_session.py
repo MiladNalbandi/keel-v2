@@ -128,7 +128,9 @@ async def test_next_opens_the_session_by_itself_and_again_after_a_keel_restart(k
     assert first.startswith("Nothing yet")
     sid = the_session(client)
     client.app.state.engine.sessions.sessions.clear()           # keel restarted: it forgot every session
-    tid, _s = session_flow(client, repo, sid)                   # the same id: it comes from the server's secret
+    again, = await call(keel, ("keel_session_next", {"wait": 0}))  # it opens again by itself
+    assert again.startswith("Nothing yet") and the_session(client) == sid   # the same id: it comes from the secret
+    tid, _s = session_flow(client, repo, sid)
     order, = await call(keel, ("keel_session_next", {"wait": 0}))
     assert tid in order
     assert len(client.get("/sessions", params={"project": "demo"}).json()["sessions"]) == 1

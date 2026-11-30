@@ -98,6 +98,7 @@ async def check(engine, tid: str, waiting: dict, decision: str, payload: dict | 
          json.dumps({"decision": decision, "payload": payload}), utc_iso(), "accepted"))
     await engine.conn.commit()
     ctx.switch_keys[attempt] = conn_mod.dispatch_keys(target, keys)
+    ctx.switch_active[attempt] = target
     return {"attempt": attempt, "switch_to": target}
 
 
@@ -106,11 +107,19 @@ async def set_state(engine, attempt: str, state: str) -> None:
     await engine.conn.commit()
 
 
-async def rewound(engine, tid: str) -> None:
-    """A rewind goes back on purpose: every switch of the thread ends; a later visit needs a new answer."""
-    await engine.conn.execute("update keel_thread_switches set state = 'rewound' where thread_id = ? and state in "
-                              "('accepted', 'open')", (tid,))
+async def rewound(engine, tid: str, state: str = "rewound") -> None:
+    """A rewind goes back on purpose (or the flow stops: state closed): every switch of the thread ends; a later visit
+    needs a new answer."""
+    await engine.conn.execute("update keel_thread_switches set state = ? where thread_id = ? and state in "
+                              "('accepted', 'open', 'closing')", (state, tid))
     await engine.conn.commit()
+
+
+async def load_active(engine, tid: str) -> dict[str, dict]:
+    """The thread's active approvals (accepted or open), attempt -> target: a new context starts from these."""
+    async with engine.conn.execute("select attempt, target from keel_thread_switches where thread_id = ? and state in "
+                                   "('accepted', 'open')", (tid,)) as cur:
+        return {a: json.loads(t) for a, t in await cur.fetchall()}
 
 
 async def active(engine, tid: str, attempt: str) -> dict | None:
@@ -134,8 +143,9 @@ async def open_of(engine, tid: str) -> dict | None:
 async def recover(engine) -> list[tuple[str, dict]]:
     """At start-up: each accepted or open switch against its thread's latest checkpoint. Returns the threads to run
     again with their saved answer [(tid, resume)]; the others' rows are reconciled (open, or closed / lost)."""
+    # 'closing': the step that used it was left, but maybe not checkpointed before keel stopped (the checkpoint decides)
     async with engine.conn.execute("select attempt, thread_id, wait, step, target, by, answer, state from "
-                                   "keel_thread_switches where state in ('accepted', 'open')") as cur:
+                                   "keel_thread_switches where state in ('accepted', 'open', 'closing')") as cur:
         rows = await cur.fetchall()
     again: list[tuple[str, dict]] = []
     for attempt, tid, wait, step, target, by, answer, state in rows:
@@ -154,7 +164,11 @@ async def recover(engine) -> list[tuple[str, dict]]:
             again.append((tid, resume))
         elif isinstance(sw, dict) and sw.get("attempt") == attempt:
             if state != "open":
-                await set_state(engine, attempt, "open")
+                await set_state(engine, attempt, "open")      # the checkpoint still uses it: it stays
         else:
-            await set_state(engine, attempt, "closed" if state == "open" else "lost")
+            await set_state(engine, attempt, "closed" if state in ("open", "closing") else "lost")
+    # a context built while reconciling (loading the graph builds it) starts from the reconciled rows
+    for tid in {r[1] for r in rows}:
+        if tid in engine.ctxs:
+            engine.ctxs[tid].switch_active = await load_active(engine, tid)
     return again

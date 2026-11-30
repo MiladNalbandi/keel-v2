@@ -231,6 +231,8 @@ export type SessionTodo = { text: string; status: "pending" | "in_progress" | "d
 /** 0.29 a connected session as keel sees it (engine runtime/sessions.py): seen within 2 minutes = connected. */
 export type SessionPresence = {
   id: string; project: string; client: string; folder?: string | null; connected_since: string; last_seen: string; seen_ago_s: number;
+  /** #267 opened with a secret (a current MCP server): only such a session can run a flow */
+  bindable?: boolean;
   connected: boolean;
 };
 /** 0.29 GET /api/sessions?project= */

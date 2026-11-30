@@ -451,4 +451,5 @@ def test_a_hand_over_links_the_two_flows_both_ways(client, repo, monkeypatch):
     kid = child(client, s, "fix")
     assert s["children"] == [{"thread_id": kid, "workflow": "fix", "step": "to_fix", "title": "Total crashes"}]
     k = client.get(f"/threads/{kid}").json()
-    assert k["parent"] == {"thread_id": tid, "workflow": "clarify", "step": "to_fix"}
+    assert {k2: v for k2, v in k["parent"].items() if k2 != "key"} == {"thread_id": tid, "workflow": "clarify", "step": "to_fix"}
+    assert k["parent"]["key"].startswith("start_flow|to_fix|")        # #267 this visit of the step

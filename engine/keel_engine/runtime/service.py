@@ -45,6 +45,10 @@ create table if not exists keel_threads (
   status text not null, root text not null, body text not null, error text,
   created_at text not null, updated_at text not null
 )"""
+# #267 a new thread's initial state (the checkpointer's own serializer), from just before its launch to its first
+# checkpoint: a restart in between starts it from here instead of leaving a row that cannot run.
+STARTS = """create table if not exists keel_thread_starts (thread_id text primary key, kind text not null, state blob not null)"""
+STARTING_LOST = "keel stopped while this flow was starting, before its first step. Start it again."
 
 
 CONTINUE_GRACE = float(os.environ.get("KEEL_CONTINUE_GRACE", "60"))
@@ -117,6 +121,7 @@ class Engine:
         from . import switches
 
         await self.conn.execute(switches.SCHEMA)            # #267 a person's switch, kept before the run takes it
+        await self.conn.execute(STARTS)                     # #267 a new thread's first input until its first checkpoint
         await self.conn.commit()
         await migrate.migrate(self.conn)
         await self._strip_stored_env()
@@ -178,7 +183,14 @@ class Engine:
             if resume:
                 await self._set_status(tid, "running")
                 (await self._context(tid)).resume_qid = resume.get("asked")
-            self._launch(tid, Command(resume=resume) if resume else None)
+            inp = Command(resume=resume) if resume else None
+            if inp is None and not await self._has_checkpoint(tid):
+                # #267 cut off while it started: from its saved first input, or (cut off before that) it says so
+                inp = await self._start_input(tid)
+                if inp is None:
+                    await self._set_status(tid, "failed", STARTING_LOST)
+                    return await self.state(tid)
+            self._launch(tid, inp)
         return await self.state(tid)
 
     async def close(self):
@@ -218,6 +230,15 @@ class Engine:
     async def _context(self, tid: str) -> ThreadContext:
         if tid in self.ctxs:
             return self.ctxs[tid]
+        # one context per thread: two first calls at once (the graph's and a resume's) must not build two (each awaits
+        # before it is stored, and the second would replace the one the graph already uses)
+        locks = self.__dict__.setdefault("_ctx_locks", {})
+        async with locks.setdefault(tid, asyncio.Lock()):
+            if tid in self.ctxs:
+                return self.ctxs[tid]
+            return await self._new_context(tid)
+
+    async def _new_context(self, tid: str) -> ThreadContext:
         row = await self._row(tid)
         body = json.loads(row["body"])
         wf = from_dict(body["workflow"], body["workflow"].get("yaml") or None)
@@ -237,6 +258,9 @@ class Engine:
         async with self.conn.execute("select path, phase, by, reason, at from thread_unlocks where thread_id = ? order by rowid",
                                      (tid,)) as cur:
             ctx.api_unlocks = [{k: v for k, v in zip(("path", "phase", "by", "reason", "at"), r) if v} for r in await cur.fetchall()]
+        from . import switches
+
+        ctx.switch_active = await switches.load_active(self, tid)     # #267 the approvals that are active now
         self.ctxs[tid] = ctx
         return ctx
 
@@ -244,7 +268,9 @@ class Engine:
         from . import switches
 
         if attempt:
-            t = asyncio.create_task(switches.set_state(self, attempt, "closed"))
+            # 'closing', not 'closed': the checkpoint that leaves the step may not be written yet; a restart reconciles
+            # it with that checkpoint (switches.recover), so a crash in between keeps the switch
+            t = asyncio.create_task(switches.set_state(self, attempt, "closing"))
             self._bg.add(t)
             t.add_done_callback(self._bg.discard)
 
@@ -272,7 +298,11 @@ class Engine:
         graph = await self._graph(tid)
         await self._set_status(tid, "running")
         try:
+            first = True
             async for _values in graph.astream(inp, cfg or self._cfg(tid), stream_mode="values"):
+                if first:
+                    first = False
+                    await self._drop_start(tid)     # its first checkpoint is written: the saved start is not needed
                 pass
             snap = await graph.aget_state(self._cfg(tid))
             waiting = self._waiting(snap)
@@ -523,8 +553,28 @@ class Engine:
             started["remotes"] = check["remotes"]
             self.base_notes[tid] = check["note"]
         ctx.emit("thread.started", data=started)
+        await self._save_start(tid, state)
         self._launch(tid, state)
         return tid
+
+    async def _save_start(self, tid: str, state: dict) -> None:
+        kind, blob = self.saver.serde.dumps_typed(state)
+        await self.conn.execute("insert or replace into keel_thread_starts values (?,?,?)", (tid, kind, blob))
+        await self.conn.commit()
+
+    async def _drop_start(self, tid: str) -> None:
+        await self.conn.execute("delete from keel_thread_starts where thread_id = ?", (tid,))
+        await self.conn.commit()
+
+    async def _start_input(self, tid: str) -> dict | None:
+        """The initial state of a thread that has no checkpoint yet (it was cut off while starting), else None."""
+        async with self.conn.execute("select kind, state from keel_thread_starts where thread_id = ?", (tid,)) as cur:
+            row = await cur.fetchone()
+        return self.saver.serde.loads_typed((row[0], row[1])) if row else None
+
+    async def _has_checkpoint(self, tid: str) -> bool:
+        snap = await (await self._graph(tid)).aget_state(self._cfg(tid))
+        return bool(((getattr(snap, "config", None) or {}).get("configurable") or {}).get("checkpoint_id"))
 
     async def _base_check(self, root: str, body: dict, head: str | None) -> dict | None:
         """0.18.64 (field report bug 4) the flow's base against every remote: what the api's start fetched
@@ -612,7 +662,15 @@ class Engine:
                 "json_extract(body, '$.parent.key') = ? and coalesce(json_extract(body, '$.parent.attempt'), '') = ? "
                 "order by created_at desc limit 1", (parent, link["key"], str(link.get("attempt") or ""))) as cur:
             row = await cur.fetchone()
-        return row[0] if row else None
+        if not row:
+            return None
+        child = row[0]
+        # #267 a child cut off while it started (no checkpoint, no saved first input) cannot run: it fails, and the
+        # step starts a new one
+        if child not in self.tasks and not await self._has_checkpoint(child) and await self._start_input(child) is None:
+            await self._set_status(child, "failed", STARTING_LOST)
+            return None
+        return child
 
     async def start_child(self, parent: str, workflow_id: str, seed: dict, link: dict) -> str:
         """start_flow: a new thread of another workflow on the parent's project, with the parent's models, settings and
@@ -719,10 +777,11 @@ class Engine:
             if wf.id != "harness":
                 raise EngineError(400, f"The {wf.id} flow cannot run on a connected session.",
                                   "Only the harness flow (and the build flows it stands in for) runs on a session.")
-            if raw:
-                from . import session_service
+            # #267 every new start on a session (a named connection, or the older runner/session data) is checked the
+            # same way: that exact session of this project, connected now, and one that proves who it is
+            from . import session_service
 
-                conn = session_service.check_start(self, body["project_id"], conn)
+            conn = session_service.check_start(self, body["project_id"], conn)
             data.update(runner="session", session=conn["session"], session_client=conn.get("client") or data.get("session_client"))
         else:
             # who runs the steps comes from the checked connection only: an API connection has no session runner
@@ -987,11 +1046,13 @@ class Engine:
         flow that is still active (accepted or open), and only that approval's target's keys (never the flow's own)."""
         from . import switches
 
-        ctx = await self._context(tid)
-        for attempt, keys in (by_attempt or {}).items():
-            row = await switches.active(self, tid, str(attempt))
-            if row and isinstance(keys, dict):
-                ctx.switch_keys[str(attempt)] = conn_mod.dispatch_keys(row["to"], keys)
+        # the same lock as a resume and a rewind: a rewind never runs between the check and the keep
+        async with self._resuming.setdefault(tid, asyncio.Lock()):
+            ctx = await self._context(tid)
+            for attempt, keys in (by_attempt or {}).items():
+                row = await switches.active(self, tid, str(attempt))
+                if row and isinstance(keys, dict) and str(attempt) in ctx.switch_active:
+                    ctx.switch_keys[str(attempt)] = conn_mod.dispatch_keys(row["to"], keys)
 
     async def set_keys(self, tid: str, keys: dict) -> None:
         """Logins are kept in memory only (never stored), so after an engine restart the api sends them again.
@@ -1220,10 +1281,14 @@ class Engine:
             except BaseException:
                 pass
         await self._set_status(tid, "stopped")
-        from . import session_service
+        from . import session_service, switches
 
         session_service.ended(self, tid)
         ctx = await self._context(tid)
+        # #267 a stopped flow's switch ends (plan 4.5a): its row is closed and its keys go
+        await switches.rewound(self, tid, "closed")
+        ctx.switch_keys.clear()
+        ctx.switch_active.clear()
         snap = await (await self._graph(tid)).aget_state(self._cfg(tid))
         await self._hunt_link(ctx, dict(snap.values or {}), "stopped")
         ctx.emit("thread.done", data={"status": "stopped"})
@@ -1432,8 +1497,10 @@ class Engine:
         ctx.auto_seen.clear()
         from . import switches
 
-        await switches.rewound(self, tid)       # #267 a later visit of a switched step needs a new answer
-        ctx.switch_keys.clear()
+        async with self._resuming.setdefault(tid, asyncio.Lock()):
+            await switches.rewound(self, tid)   # #267 a later visit of a switched step needs a new answer
+            ctx.switch_keys.clear()
+            ctx.switch_active.clear()
         await ctx.memory.clear()          # a rewind goes back on purpose: agents start fresh from there
         # The code goes back with the flow: otherwise the next step would see commits from the abandoned branch.
         if goes_back:

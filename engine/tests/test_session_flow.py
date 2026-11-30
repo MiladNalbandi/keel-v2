@@ -4,6 +4,8 @@ checks after each step, and commits. No model is called for the session's steps 
 must never run). Real git repo, real flow, the session's tools stand in as HTTP calls to the engine's routes."""
 
 import json
+import re
+import secrets
 import subprocess
 from pathlib import Path
 
@@ -45,9 +47,33 @@ def tests_pass(monkeypatch):
     return calls
 
 
+SECRETS: dict[str, str] = {}
+
+
+@pytest.fixture(autouse=True)
+def session_secrets(client):
+    """#267 a session proves who it is: each opens with a secret, and every call of it sends the secret (as keel's MCP
+    server does). The session is the one in the path (/sessions/<id>/next) or in the body (session)."""
+    real = client.post
+
+    def post(url, *a, **kw):
+        body = kw.get("json")
+        sid = body.get("session") if isinstance(body, dict) else None
+        m = re.match(r"^/sessions/([^/]+)/next", url)
+        sid = m.group(1) if m else sid
+        if sid in SECRETS:
+            kw["headers"] = {**(kw.get("headers") or {}), "X-Keel-Session": SECRETS[sid]}
+        return real(url, *a, **kw)
+    client.post = post
+    yield
+    SECRETS.clear()
+
+
 def open_session(client, client_name="claude-code"):
-    r = client.post("/sessions/open", json={"project": "demo", "client": client_name, "folder": "/work/demo"})
+    secret = secrets.token_hex(32)
+    r = client.post("/sessions/open", json={"project": "demo", "client": client_name, "folder": "/work/demo", "secret": secret})
     assert r.status_code == 200, r.text
+    SECRETS[r.json()["id"]] = secret
     return r.json()["id"]
 
 
@@ -206,7 +232,8 @@ def test_another_connected_session_cannot_report_a_work_order_it_did_not_take(cl
 
 
 def test_a_gone_session_puts_the_flow_in_the_inbox_with_its_choices(client, repo, no_model, clock):
-    tid, s = session_flow(client, repo, "never-opened")       # no session was ever opened
+    sid = open_session(client)
+    tid, s = session_flow(client, repo, sid)                   # its session goes away and never comes back
     eng = client.app.state.engine
     assert client.portal.call(session_service.check_gone, eng) == []           # not 10 minutes yet
     clock["now"] += 601

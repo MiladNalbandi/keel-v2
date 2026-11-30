@@ -265,6 +265,31 @@ def test_a_switchs_key_comes_with_the_persons_answer_and_stays_with_that_approva
     assert ctx.switch_keys == {} and "switch" not in s["connection"]   # gone with the step
 
 
+def test_a_switch_without_its_keys_pauses_on_that_target_and_never_goes_back_to_the_session(client, repo, two_sessions, monkeypatch):
+    sm = scripted(monkeypatch, PLAN)
+    monkeypatch.delenv("ANTHROPIC_API_KEY")         # Anthropic's key only ever comes with the person's approval
+    a, _b = two_sessions
+    tid, s = bound_flow(client, repo, a)
+    engine = client.app.state.engine
+    ctx = client.portal.call(engine._context, tid)
+    w = s["waiting"]
+    pick = {"choice": "switch", "switch_to": "claude", "wait": w["wait"], "by": "milad"}
+    got = client.portal.call(switches.check, engine, tid, w, "approve", pick, True, {"claude": "sk-ant"})
+    ctx.switch_keys.clear()                         # keel restarted, and the api had no key to send again
+    engine.pending.add(tid)
+    engine.pending_resume[tid] = {"decision": "approve", "why": "", "payload": pick, "asked": w["id"], "by": "milad",
+                                  "attempt": got["attempt"], "switch_to": got["switch_to"]}
+    assert client.post(f"/threads/{tid}/continue", json={"root": str(repo)}).status_code == 200
+    s = wait(client, tid)
+    w2 = s["waiting"]
+    assert sm.runs == [] and w2["kind"] == "connection" and w2["step"] == "plan", w2     # paused on Anthropic
+    assert "Anthropic" in w2["title"] + w2["detail"]
+    assert s["connection"]["switch"]["attempt"] == got["attempt"]                        # still that approval
+    # its key comes again (the api sends it for the active approval): the step runs there, once
+    s = decide(client, tid, switch_keys={got["attempt"]: {"claude": "sk-ant"}}, payload={"choice": "retry", "question_id": w2["id"]})
+    assert [(x.agent, x.model["provider"], x.key) for x in sm.runs] == [("harness-planner", "claude", "sk-ant")], s
+
+
 def test_a_start_cannot_bring_a_switch_or_a_session_runner_of_its_own(client, repo, monkeypatch):
     scripted(monkeypatch, PLAN)
     forged = {"attempt": "a1", "step": "plan", "to": {"kind": "api", "provider": "codex"}, "by": "someone"}
@@ -347,6 +372,18 @@ def test_a_goldfish_review_of_a_session_flow_waits_for_a_person_to_pick_its_conn
     assert link["key"].startswith("start_flow|plan_goldfish") and link["attempt"]
     assert client.portal.call(engine.child_of, tid, {"key": link["key"], "attempt": link["attempt"]}) == kids[0]["thread_id"]
     assert client.portal.call(engine.child_of, tid, {"key": link["key"], "attempt": "another-approval"}) is None
+    # another goldfish review (a new visit, with its own approval) starts a fresh child; it never reuses the first
+    s = wait(client, tid)
+    if s["waiting"]["step"] != "plan_gate":
+        s = decide(client, tid, person=True, payload={"choice": "approve", "question_id": s["waiting"]["id"]})
+    assert s["waiting"]["step"] == "plan_gate", s
+    s = decide(client, tid, payload={"choice": "goldfish"})
+    w = s["waiting"]
+    assert w["step"] == "plan_goldfish" and w["kind"] == "connection", w
+    s = decide(client, tid, person=True, target_keys={"claude": "sk-ant"},
+               payload={"choice": "switch", "switch_to": "claude", "wait": w["wait"], "question_id": w["id"]})
+    kids2 = [k["thread_id"] for k in s.get("children") or []]
+    assert len(kids2) == 2 and len(set(kids2)) == 2, (s["status"], s.get("waiting"), s.get("note"), s.get("children"))
 
 
 # ------------------------------------------------------------------ MCP: keel_start_flow picks ONE named session

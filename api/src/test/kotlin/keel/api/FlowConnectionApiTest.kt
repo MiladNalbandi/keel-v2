@@ -67,10 +67,32 @@ class FlowConnectionApiTest : ApiTest() {
             val sent = engine.lastBody("/threads")!!["connection"]
             assertThat(sent["endpoint"].asText()).isEqualTo("laptop")
             assertThat(sent["model"]["model"].asText()).isEqualTo("laptop/llama3")
+            // its keys: that one server only, never the other server's address or key
+            val sentLocal = mapper.readTree(engine.lastBody("/threads")!!["keys"]["local"].asText())
+            assertThat(sentLocal["endpoints"].map { it["name"].asText() }).containsExactly("laptop")
         } finally {
             engine.extraRoutes.remove("/providers/models")
             delete("/api/providers/local/endpoints/gpu-box")
             delete("/api/providers/local/endpoints/laptop")
+        }
+    }
+
+    @Test
+    fun `a bare local model id is the only server's`() {
+        val (pid, _) = newProject("conn-bare-local")
+        put("/api/providers/local/endpoints/box", mapOf("kind" to "ollama", "url" to "http://127.0.0.1:11434")).andExpect(status().isOk)
+        put("/api/providers/local", mapOf("enabled" to true)).andExpect(status().isOk)
+        try {
+            put("/api/projects/$pid/settings", mapOf("default_model" to mapOf("provider" to "local", "mode" to "api", "model" to "qwen3")))
+                .andExpect(status().isOk)
+            val got = get("/api/projects/$pid/flow-connections").json()
+            assertThat(got["default"]["name"].asText()).isEqualTo("local:box")
+            assertThat(got["default"]["model"]["model"].asText()).isEqualTo("box/qwen3")      // the model the person saved
+            engine.nextThreadIds.add("t-bare-local")
+            post("/api/projects/$pid/flows", mapOf("workflow_id" to "feature", "title" to "x")).andExpect(status().isOk)
+            assertThat(engine.lastBody("/threads")!!["connection"]["model"]["model"].asText()).isEqualTo("box/qwen3")
+        } finally {
+            delete("/api/providers/local/endpoints/box")
         }
     }
 }

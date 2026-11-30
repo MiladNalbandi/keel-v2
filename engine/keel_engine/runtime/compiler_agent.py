@@ -103,7 +103,10 @@ class AgentMixin:
         wanted = mcp.parse_allow(allow)
         servers = extensions.servers()
         mine = [n for n in extensions.enabled(ctx.settings) if servers.get(n) in wanted]
-        plugin_key = extensions.open_call(project=ctx.project_id, root=root, keys=ctx.keys, plugins=mine,
+        # #267 a plugin call gets the flow's keys scoped like a model call: no other provider's login, and for a local
+        # connection only its own server's config
+        plugin_key = extensions.open_call(project=ctx.project_id, root=root, keys=conn_mod.dispatch_keys(ctx.connection, ctx.keys),
+                                          plugins=mine,
                                           who=f"agent:{agent}", bus=ctx.bus, thread=ctx.thread_id) if mine else None
         if plugin_key:
             specs += extensions.server_specs(mine, plugin_key)

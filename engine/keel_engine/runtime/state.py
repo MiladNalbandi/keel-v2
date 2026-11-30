@@ -86,6 +86,9 @@ class ThreadContext:
     ready_connections: list[dict] = field(default_factory=list)
     # #267 the keys of a person's open one-step switch, per attempt (runtime/switches.py). Memory only.
     switch_keys: dict[str, dict] = field(default_factory=dict)
+    # #267 the person's approvals that are active now: attempt -> the approved target (from keel_thread_switches, never
+    # from the graph's state or from the keys); a switch counts only while it is here
+    switch_active: dict[str, dict] = field(default_factory=dict)
     on_switch_closed: Any = None                         # (attempt) -> None: the Engine closes the switch's row
     bus: EventBus | None = None
     # Agent results of a parallel step whose other agents failed: "try again" re-runs the node from the top

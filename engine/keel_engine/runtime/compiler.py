@@ -773,9 +773,12 @@ class Compiler(AgentMixin, FindingsMixin, CodeMixin, GateMixin):
         row). A `switch` in the state from anywhere else (a caller's start data, a checkpoint from before a rewind) is
         nothing."""
         sw = (state.get("data") or {}).get("switch")
-        if not (isinstance(sw, dict) and sw.get("step") == step.id and sw.get("to")):
+        if not (isinstance(sw, dict) and sw.get("step") == step.id):
             return None
-        return sw if str(sw.get("attempt") or "") in self.ctx.switch_keys else None
+        target = self.ctx.switch_active.get(str(sw.get("attempt") or ""))
+        # the approval and its target come from keel's own record, never from the state; its keys may still be missing
+        # (after a restart): then the call pauses on that target (_dispatch), it does not go back to the session
+        return {**sw, "to": target} if target else None
 
     def _dispatch(self, state: FlowState, step: Step, model: dict | None) -> tuple[dict, dict]:
         """#267 the one guard right before a model call of this flow (an agent call, a re-ask, the librarian repair,
@@ -811,6 +814,7 @@ class Compiler(AgentMixin, FindingsMixin, CodeMixin, GateMixin):
         update["data"] = {k: v for k, v in data.items() if k != "switch"}
         attempt = str(sw.get("attempt") or "")
         self.ctx.switch_keys.pop(attempt, None)
+        self.ctx.switch_active.pop(attempt, None)
         self.ctx.emit("connection.switch_closed", step=step.id, data={"attempt": attempt, "to": conn_mod.label(sw.get("to"))})
         if getattr(self.ctx, "on_switch_closed", None):
             self.ctx.on_switch_closed(attempt)

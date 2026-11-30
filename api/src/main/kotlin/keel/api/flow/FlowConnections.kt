@@ -25,6 +25,7 @@ class FlowConnections(
     private val engine: EngineClient,
 ) {
     companion object {
+        private val MAPPER = com.fasterxml.jackson.databind.ObjectMapper()
         val LABELS = mapOf("claude" to "Anthropic", "codex" to "OpenAI", "copilot" to "GitHub Copilot", "vertex" to "Vertex AI",
             "local" to "Local", "fake" to "Fake model")
         val API_PROVIDERS = listOf("claude", "codex", "copilot", "vertex", "local", "fake")
@@ -66,7 +67,9 @@ class FlowConnections(
      * [startModel] (a quality run); else the session the options name (`runner: session`); else the [default]'s provider.
      * A [startModel] and a [raw] that disagree are refused.
      */
-    fun resolve(raw: Any?, startModel: Model?, default: Model, options: Map<String, Any?>?): Map<String, Any?> {
+    fun resolve(raw: Any?, startModel0: Model?, default0: Model, options: Map<String, Any?>?): Map<String, Any?> {
+        val startModel = startModel0?.let(::canonical)
+        val default = canonical(default0)
         val asked: Map<String, Any?> = when (raw) {
             null -> when {
                 startModel != null -> api(startModel.provider, endpointOf(startModel), startModel)
@@ -96,7 +99,7 @@ class FlowConnections(
         if (kind == "session") return mapOf("kind" to "session", "session" to m["session"]?.toString())
         if (kind != "api") throw BadRequest("connection kind \"$kind\" is not api or session.")
         val own = (m["model"] as? Map<*, *>)?.let { Model(it["provider"]?.toString() ?: "", "api", it["model"]?.toString() ?: "", it["effort"]?.toString()) }
-        return api(m["provider"]?.toString() ?: "", m["endpoint"]?.toString(), own ?: model)
+        return api(m["provider"]?.toString() ?: "", m["endpoint"]?.toString(), own?.let(::canonical) ?: model)
     }
 
     /** An API connection; its model: [model] when it is on it, else the provider's default (a local server: none). */
@@ -146,9 +149,22 @@ class FlowConnections(
      * #267 the model a local server's connection runs (plan 4.2 "the connection's model"): one of [preferred] on that
      * server, else the first model the server lists in keel's catalog; null when it lists none (it does not answer).
      */
-    private fun localModel(server: String, preferred: List<Model>, listed: () -> List<String> = ::serverModels): Model? {
+    private fun localModel(server: String, preferred0: List<Model>, listed: () -> List<String> = ::serverModels): Model? {
+        val preferred = preferred0.map(::canonical)
         preferred.firstOrNull { it.provider == "local" && endpointOf(it) == server }?.let { return it }
         return listed().firstOrNull { it.startsWith("$server/") }?.let { Model("local", "api", it) }
+    }
+
+    /**
+     * #267 a local model id as `<server>/<model>`: a bare id (or one whose first part names no server) is the only
+     * server's when there is exactly one (the engine's canonical_local does the same), so matching a server never
+     * drops the model the person saved.
+     */
+    fun canonical(m: Model): Model {
+        if (m.provider != "local") return m
+        val names = servers.local().endpoints.map { it.name }
+        if (m.model.substringBefore("/", "") in names) return m
+        return names.singleOrNull()?.let { m.copy(model = "$it/${m.model}") } ?: m
     }
 
     /** The local servers' models as keel's catalog lists them ("<server>/<model>"); empty when the engine cannot ask. */
@@ -162,6 +178,16 @@ class FlowConnections(
         val p = conn["provider"] as String
         val out = secrets.engineKeys(p, "api").toMutableMap()
         if (p == "copilot" && out["copilot"] == null && connections.copilotMachineLogin()) out["copilot_login"] = "machine"
+        // a local connection is ONE server: its config only, never the other servers' URLs or keys
+        val ep = conn["endpoint"] as? String
+        if (p == "local" && ep != null) out["local"]?.let { raw ->
+            val cfg = runCatching { MAPPER.readTree(raw) as com.fasterxml.jackson.databind.node.ObjectNode }.getOrNull()
+            if (cfg != null) {
+                val only = MAPPER.createArrayNode().apply { cfg.path("endpoints").filter { it.path("name").asText() == ep }.forEach { add(it) } }
+                cfg.set<com.fasterxml.jackson.databind.JsonNode>("endpoints", only)
+                out["local"] = MAPPER.writeValueAsString(cfg)
+            }
+        }
         return out
     }
 
@@ -169,8 +195,9 @@ class FlowConnections(
     fun withoutConnectionKeys(keys: Map<String, String>): Map<String, String> = keys.filterKeys { it !in KEY_NAMES }
 
     /** The API connections that are set up now, each with its default model: the targets a person may pick. */
-    fun ready(defaultModel: Model? = null, localOnly: Boolean = false): List<Map<String, Any?>> =
-        API_PROVIDERS.filter { it != "fake" && (!localOnly || it in keel.api.settings.LocalOnly.ALLOWED) }.flatMap { p ->
+    fun ready(defaultModel0: Model? = null, localOnly: Boolean = false): List<Map<String, Any?>> {
+        val defaultModel = defaultModel0?.let(::canonical)
+        return API_PROVIDERS.filter { it != "fake" && (!localOnly || it in keel.api.settings.LocalOnly.ALLOWED) }.flatMap { p ->
         if (p == "local") {
             // #267 every server is a connection of its own; its model: the default when it is on it, else the first one
             // the server lists (a server that lists none does not answer: not ready, not offered)
@@ -181,5 +208,6 @@ class FlowConnections(
             }
         } else if (connections.isSetUp(p)) listOf(api(p, null, defaultModel ?: Model(p, "api", ConnectionService.DEFAULT_MODELS[p] ?: p)).let { it + ("label" to label(it)) })
         else emptyList()
+    }
     }
 }
