@@ -128,7 +128,8 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
   const picked = runOn ?? conns?.default.name ?? null;
   const pickedSession = picked?.startsWith("session:") ? picked.slice("session:".length) : null;
   // the session the person picked, as keel sees it now (null: keel does not see it any more)
-  const pickedPresence = pickedSession ? sessions.data?.sessions.find((x) => x.id === pickedSession) ?? (connected?.id === pickedSession ? connected : null) : null;
+  const sessionList = [...(sessions.data?.sessions ?? []), ...(connected && !sessions.data?.sessions.some((x) => x.id === connected.id) ? [connected] : [])];
+  const pickedPresence = pickedSession ? sessionList.find((x) => x.id === pickedSession) ?? null : null;
   const sessionGone = !!pickedSession && (!pickedPresence || !pickedPresence.connected);
   const bySession = sessionFit && !!pickedSession;
   // a session pick on a flow that cannot run on a session (the person changed the flow): back to the default
@@ -344,7 +345,7 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
             <option key={c.name} value={c.name}>
               {c.label}{c.name === conns?.default.name && conns?.default.not_ready ? " · not connected" : ""}{c.name === conns?.default.name ? " (project default)" : ""}
             </option>))}
-          {sessionFit && (sessions.data?.sessions ?? []).filter((x) => x.connected || x.id === pickedSession).map((x) => (
+          {sessionFit && sessionList.filter((x) => x.connected || x.id === pickedSession).map((x) => (
             <option key={x.id} value={`session:${x.id}`}>
               Connected session · {x.client}{x.folder ? ` · ${x.folder}` : ""} ({x.id.slice(0, 8)}){x.connected ? "" : " · not connected"}
             </option>))}
