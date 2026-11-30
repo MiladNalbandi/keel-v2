@@ -111,6 +111,10 @@ data class StartThread(
     val estimate: Long? = null,
     /** keel 0.18.64 every other project registered in this keel: the flow's agents may read them, never change them. */
     val otherProjects: List<OtherProject> = emptyList(),
+    /** #267 the one connection the flow runs on (FlowConnections.resolve); null: the engine derives it (tests). */
+    val connection: Map<String, Any?>? = null,
+    /** #267 the API connections set up now: the targets a person may pick for a step of a flow on a session. */
+    val readyConnections: List<Map<String, Any?>>? = null,
 )
 
 /** One entry of StartThread.other_projects. */
@@ -196,6 +200,7 @@ class FlowService(
     private val contributors: ObjectProvider<FlowContributor>,
     private val refusals: ObjectProvider<StartRefusal>,
     private val docs: keel.api.knowledge.DocHistoryService,
+    private val conns: FlowConnections,
 ) {
     private val log = org.slf4j.LoggerFactory.getLogger(javaClass)
 
@@ -208,7 +213,8 @@ class FlowService(
         contributors.orderedStream().toList().fold(linkedMapOf<String, Any?>()) { acc, c -> acc.putAll(c.settings(pid)); acc }
 
     /** Builds StartThread from the workflow + effective settings + agent models + MCP + skills. */
-    fun buildStart(pid: String, workflowId: String, title: String, acs: List<Ac>?, cap: FlowCap? = null, model: Model? = null): StartThread {
+    fun buildStart(pid: String, workflowId: String, title: String, acs: List<Ac>?, cap: FlowCap? = null, model: Model? = null,
+                   connection: Any? = null, options: Map<String, Any?>? = null): StartThread {
         val project = projects.require(pid)
         val wf = workflows.get(workflowId)
         val s = settings.effective(pid)
@@ -222,6 +228,9 @@ class FlowService(
         all.filter { it.enabled }.forEach { models[it.id] = it.model }
         // v0.8.0: a quality run measures one model: every agent of this flow uses it
         if (model != null) models.keys.toList().forEach { models[it] = model }
+        // #267 the one connection this flow runs on, resolved before anything reads the models (plan 4.2): agents'
+        // own models on another connection stay in the table; the engine runs those steps on the connection's model
+        val conn = conns.resolve(connection, model, s.defaultModel, options)
 
         // Every cap of the project: the smallest one left binds. A used-up cap refuses the start (pause, stop) or starts
         // every agent on the cheaper model (cheaper) — never the fake model for a flow that runs real models.
@@ -245,7 +254,14 @@ class FlowService(
                 "(${CapText.tokens(it.toDouble())}): it may reach the cap before it is done."
         }
         val notes = listOfNotNull(raisedNote, keptNote) + limits.notes
-        if (limits.cheaper) models.keys.toList().forEach { models[it] = s.cheaperModel }
+        if (limits.cheaper) {
+            // #267 a used-up cap switches to the cheaper model only when it is on the flow's connection
+            if (conn["kind"] == "api" && !FlowConnections.onConnection(conn, s.cheaperModel)) throw Conflict(
+                "The cap is used up, and its cheaper model ${s.cheaperModel.provider} · ${s.cheaperModel.model} is on another " +
+                    "connection than this flow's (${FlowConnections.label(conn)}).",
+                "Raise the cap, or start the flow on the cheaper model's connection.")
+            models.keys.toList().forEach { models[it] = s.cheaperModel }
+        }
         // 0.18.46 local models only: the models this workflow's agents run on (and the cheaper one, when a cap may switch to it)
         keel.api.settings.LocalOnly.check(s, used.map { models[it] ?: models.getValue("default") } + models.getValue("default") +
             listOfNotNull(s.cheaperModel.takeIf { s.onCap == "cheaper" }), "this flow's agents")
@@ -278,6 +294,7 @@ class FlowService(
             capNote = notes.takeIf { it.isNotEmpty() }?.joinToString(" "),
             estimate = est?.path("tokens")?.asLong(0)?.takeIf { it > 0 },
             otherProjects = projects.rows().filter { it.id != pid }.map { OtherProject(it.id, it.name, it.root) },
+            connection = conn, readyConnections = conns.ready(s.defaultModel),
         )
     }
 
@@ -309,16 +326,20 @@ class FlowService(
     fun start(pid: String, workflowId: String, title: String, acs: List<Ac>?, cap: FlowCap? = null,
               allowFake: Boolean = false, allowDirty: Boolean = false, request: String? = null,
               options: Map<String, Any?>? = null, where: String? = null, model: Model? = null,
-              ownBranch: Boolean = true, branch: String? = null, force: Boolean? = null, base: String? = null): JsonNode {
+              ownBranch: Boolean = true, branch: String? = null, force: Boolean? = null, base: String? = null,
+              connection: Any? = null): JsonNode {
         if (title.isBlank()) throw BadRequest("Give the flow a title", "One short line: what should this flow build or fix?")
         cap?.check()
         // #101 a start runs the workflow that was asked for: 0.19.0 harness mode's `engine` option is dropped
         val options = options?.minus("engine")
-        var start = buildStart(pid, workflowId, title, acs, cap, model)
+        var start = buildStart(pid, workflowId, title, acs, cap, model, connection, options)
+        // #267 a connection that is not set up is refused here, by name (the engine checks a session's)
+        start.connection?.let { conns.requireReady(it) }
         // B7 a start that named no branch mode: ship and the other flows that finish the folder's branch continue it
         val mode = if (branch == DEFAULT_BRANCH) defaultBranch(workflowId, start.workflow.basedOn) else branch
         val root = Paths.get(start.root)
-        refuseFake(start, root, allowFake, if (options?.get("runner") == "session") SESSION_AGENTS else emptySet())
+        // #267 the flow runs on its connection: the fake model only when that connection is the fake model
+        if (start.connection?.get("provider") == "fake") refuseFake(start, root, allowFake)
         val overlap = if (force == false) refuseOwners(pid, root, title, request, options, if (mode == "continue") projects.branch(root) else null) else null
         // 0.18.57 a read-only flow (review, review-pr: every step in a phase that may edit nothing) reads refs and works
         // in throwaway worktrees the engine removes: it never gets a branch or a worktree of its own, never checks
@@ -373,7 +394,8 @@ class FlowService(
         // The models' API keys, from the encrypted secrets table; the cheaper model's too, so a cap that switches to it
         // mid-flow can run it.
         val body = try {
-            val keys = keysFor(start.models.values + listOfNotNull(start.settings.cheaperModel)) + contributedKeys(pid)
+            // #267 the flow's connection's key only (a session: none); plugins' keys never carry a provider's login
+            val keys = conns.keys(start.connection) + conns.withoutConnectionKeys(contributedKeys(pid))
             val withRequest = start.copy(request = request?.trim()?.takeIf { it.isNotEmpty() }?.take(8000),
                 data = data)
             if (keys.isEmpty()) withRequest else withRequest.copy(keys = keys)
@@ -877,8 +899,20 @@ class FlowService(
     private fun keysForThread(tid: String): Map<String, String> {
         val pid = threadProject(tid) ?: return emptyMap()
         val s = settings.effective(pid)
-        val models = listOf(s.defaultModel, s.cheaperModel) + agents.list(pid).filter { it.enabled }.map { it.model }
-        return keysFor(models) + contributedKeys(pid) + mcpEnvKeys(s.mcp)
+        // #267 the flow's own connection, as the engine has it now (not the stored projection): its key, and a person's
+        // open one-step switch's target while it lasts (also right after a restart)
+        val conn = runCatching { engine.thread(tid).path("connection") }.getOrNull()
+        val kind = conn?.path("kind")?.asText("legacy") ?: "legacy"
+        if (conn == null || conn.isMissingNode || kind == "legacy") {
+            val models = listOf(s.defaultModel, s.cheaperModel) + agents.list(pid).filter { it.enabled }.map { it.model }
+            return keysFor(models) + contributedKeys(pid) + mcpEnvKeys(s.mcp)
+        }
+        @Suppress("UNCHECKED_CAST")
+        val own = conns.keys(mapper.convertValue(conn, Map::class.java) as Map<String, Any?>)
+        val sw = conn.path("switch").path("to")
+        @Suppress("UNCHECKED_CAST")
+        val switched = if (sw.isObject) conns.keys(mapper.convertValue(sw, Map::class.java) as Map<String, Any?>) else emptyMap()
+        return own + switched + conns.withoutConnectionKeys(contributedKeys(pid)) + mcpEnvKeys(s.mcp)
     }
 
     /**
@@ -895,7 +929,9 @@ class FlowService(
     fun continueAfterRestart(): Int {
         // Agent runs that were cut off by the restart: their agent continues in a new run (with its own session).
         jdbc.update("UPDATE agent_calls SET status = 'stopped', ended_at = COALESCE(ended_at, ?) WHERE status = 'running'", Time.now())
-        val running = jdbc.queryForList("SELECT id FROM threads WHERE status = 'running'", String::class.java)
+        // #267 and the ones whose person's switch was saved but not taken when keel stopped (they may say waiting)
+        val waitingSwitch = runCatching { engine.threadsToContinue() }.getOrDefault(emptyList())
+        val running = (jdbc.queryForList("SELECT id FROM threads WHERE status = 'running'", String::class.java) + waitingSwitch).distinct()
         var n = 0
         for (tid in running) {
             runCatching { engine.continueThread(tid, keysForThread(tid).takeIf { it.isNotEmpty() }, rootNow(tid)) }
@@ -914,13 +950,19 @@ class FlowService(
         return (if (wt.isNullOrBlank()) root else root.resolve(".keel/worktrees").resolve(wt)).toString()
     }
 
-    fun resume(tid: String, decision: String, why: String?, payload: Map<String, Any?>?, by: String? = null): JsonNode {
+    fun resume(tid: String, decision: String, why: String?, payload: Map<String, Any?>?, by: String? = null,
+               person: Boolean = false): JsonNode {
         if (decision !in setOf("approve", "reject")) throw BadRequest("decision must be approve or reject")
-        val keys = keysForThread(tid).takeIf { it.isNotEmpty() }
+        // #267 the ready API connections go along (a person's switch picks one of them), and the keys of the one an
+        // answer names (only a person's answer may: the engine checks `person`)
+        val pid = threadProject(tid)
+        val ready = pid?.let { conns.ready(settings.effective(it).defaultModel) }.orEmpty()
+        val target = (payload?.get("switch_to") as? String)?.let { n -> ready.firstOrNull { FlowConnections.name(it) == n } }
+        val keys = (keysForThread(tid) + (target?.let { conns.keys(it) } ?: emptyMap())).takeIf { it.isNotEmpty() }
         // The gate's notification is done once the engine took the answer; one that arrives meanwhile (the next gate) stays.
         val open = notifications.openGateId(tid)
         val state = engine.resume(tid, mapOf("decision" to decision, "why" to why, "payload" to payload, "keys" to keys,
-            "root" to rootNow(tid), "by" to by).filterValues { it != null })
+            "root" to rootNow(tid), "by" to by, "person" to person, "ready_connections" to ready).filterValues { it != null })
         save(tid, state)
         if (open != null) notifications.markDone(tid, open)
         threadProject(tid)?.let { hub.publish(it, "project.changed", mapOf("id" to it)) }

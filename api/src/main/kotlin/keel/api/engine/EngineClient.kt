@@ -133,6 +133,8 @@ class EngineClient(private val props: KeelProperties, private val mapper: Object
     fun setRules(id: String, mode: String, by: String? = null): JsonNode =
         post("/threads/$id/rules", mapOf("mode" to mode) + (by?.let { mapOf("by" to it) } ?: emptyMap()))
     fun setThreadModels(id: String, body: Map<String, Any?>): JsonNode = post("/threads/$id/models", body)
+    /** #267 the threads the engine waits to continue after a restart (running, or a person's switch not taken yet). */
+    fun threadsToContinue(): List<String> = get("/threads-to-continue").path("threads").map { it.asText() }
     fun continueThread(id: String, keys: Map<String, String>?, root: String?): JsonNode =
         post("/threads/$id/continue", mapOf("keys" to keys, "root" to root).filterValues { it != null })
     fun history(id: String): JsonNode = get("/threads/$id/history")
