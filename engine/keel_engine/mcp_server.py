@@ -68,12 +68,37 @@ START_POST = 30         # the start itself (branch, worktree, estimate) may take
 HARNESS_INTENTS = {"change": "change", "quick": "change", "small": "change", "implement": "change", "feature": "feature",
                    "fix": "bug"}
 
+def _the_session(api: KeelApi, project: str, connection: str | None, own: str | None) -> dict:
+    """#267 the one connected session a flow runs on: the one `connection` names (session:<id>); else this MCP server's
+    own session when it opened one; else the project's only connected session. Never "whichever polled last"."""
+    got = api.get("/sessions", project=project) or {}
+    live = [s for s in got.get("sessions") or [] if s.get("connected") and s.get("bindable", True)]
+    named = (connection or "").partition(":")[2] if (connection or "").startswith("session:") else None
+    want = named or own
+    if want:
+        hit = next((s for s in live if s.get("id") == want), None)
+        if hit:
+            return hit
+        if named:
+            raise ApiError(f"the connected session {named} is not connected to keel for {project} now (or its MCP server is "
+                           "older: update it with keel2 mcp --write).")
+    if len(live) == 1:
+        return live[0]
+    if not live:
+        raise ApiError(f"no session is connected to keel for {project} now. In your Claude Code or OpenCode session call "
+                       "keel_session_open, then keel_session_next (it waits for the work orders); or start with "
+                       "engine='harness' (keel's own harness, API key).")
+    names = ", ".join(f"session:{s.get('id')} ({s.get('client')}, {s.get('folder') or 'no folder'})" for s in live)
+    raise ApiError(f"{len(live)} sessions are connected to {project}: name the one the flow runs on with connection=<one of "
+                   f"{names}>.")
+
+
 def start_flow(api: KeelApi, type: str | None, idea: str | None, project: str | None = None, sleep=time.sleep,
                wait: float = START_WAIT, allow_fake: bool = False, title: str | None = None, request: str | None = None,
                ticket: str | None = None, pr: str | None = None, inputs: dict | None = None,
                run_mode: str | None = None, allow_dirty: bool = False, ignore: list[str] | None = None,
                force: bool = False, branch: str | None = None, base: str | None = None,
-               engine: str | None = None) -> str:
+               engine: str | None = None, connection: str | None = None, own_session: str | None = None) -> str:
     """Start a flow through the dashboard's own endpoint (POST /api/projects/{id}/flows): the same guard, budget, run
     mode and records as a flow started in the web app. It runs until its first human gate, like any flow. No type:
     the flows the project can start, each with what it is for and its inputs."""
@@ -134,16 +159,19 @@ def start_flow(api: KeelApi, type: str | None, idea: str | None, project: str | 
             if not intent and body.get("workflow_id") != "harness":
                 raise ApiError(f"engine=session runs the harness flow: type harness, or a build flow it stands in for "
                                f"({', '.join(HARNESS_INTENTS)}); {type} runs on keel's own agents.")
-            live = (api.get("/sessions", project=p["id"]) or {}).get("connected")
-            if not live:
-                raise ApiError(f"no session is connected to keel for {p['id']} now. In your Claude Code or OpenCode session "
-                               "call keel_session_open, then keel_session_next (it waits for the work orders); or start "
-                               "with engine='harness' (keel's own harness, API key).")
+            live = _the_session(api, p["id"], connection, own_session)
             body["options"] = {**(body.get("options") or {}), "runner": "session", "session": live.get("id"),
                                "session_client": live.get("client")}
+            body["connection"] = f"session:{live.get('id')}"      # #267 the flow is bound to this one session
         if engine in ("harness", "session") and intent:
             body["options"] = {**(body.get("options") or {}), "intent": intent, "requested_workflow": body["workflow_id"]}
             body["workflow_id"] = "harness"
+    if connection and not body.get("connection"):
+        # #267 the one connection the flow runs on: claude, codex, copilot, vertex, local:<server>, fake
+        if connection == "session" or connection.startswith("session:"):
+            raise ApiError("a connected session runs the harness flow: pass engine='session' (and connection='session:<id>' "
+                           "to name one).")
+        body["connection"] = connection
     try:
         state = api.post(f"/projects/{p['id']}/flows", body, timeout=START_POST) or {}
     except ApiError as exc:
@@ -919,7 +947,8 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
                               run_mode: Literal["manual", "important", "auto", "readonly"] | None = None,
                               allow_dirty: bool = False, ignore: list[str] | None = None, force: bool = False,
                               branch: Literal["new", "continue"] | None = None, base: str | None = None, wait: int = 0,
-                              engine: Literal["flow", "harness", "session"] | None = None, ctx: Context | None = None) -> str:
+                              engine: Literal["flow", "harness", "session"] | None = None, connection: str | None = None,
+                              ctx: Context | None = None) -> str:
         """Start a keel flow on the project, as the dashboard's "Start a flow" does. No type: every flow the project can
         start (quick, small, implement, change, feature, fix, spike, clarify, review-pr, ...), one line each on what it is for
         and the inputs it reads. type: the workflow id; request (or idea): in your words what to build, fix or find out (a flow that builds
@@ -942,6 +971,10 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         feature, fix) as the harness flow: one session plans, you approve the plan, the same session builds it; session
         runs it as the harness flow done by your own connected session (call keel_session_open first, then
         keel_session_next for its work orders; keel keeps the gates, its tests and the commits).
+        connection: the one connection every step of the flow runs on (claude, codex, copilot, vertex, local:<server>,
+        fake; with engine=session, session:<id>): no step ever runs on another one or on the fake model by itself.
+        Default: the project default model's provider; with engine=session, this server's own session (or the project's
+        only connected one).
 
         It answers at once with the thread id, its status (starting, running or waiting) and how to follow it
         (keel_status, keel_flows; keel_read_gate and keel_answer when it waits); wait: up to that many seconds (at most
@@ -951,7 +984,7 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
             return guard(startable, api, project)
         return await act(ctx, "keel_start_flow", f"start a {type} flow", start_flow, api, type, idea, project,
                          time.sleep, wait, allow_fake, title, request, ticket, pr, inputs, run_mode,
-                         allow_dirty, ignore, force, branch, base, engine)
+                         allow_dirty, ignore, force, branch, base, engine, connection, session_state.get("id"))
 
     @reg(rw)
     async def keel_answer(decision: Literal["approve", "reject"] = "approve", project: str | None = None,

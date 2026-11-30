@@ -172,6 +172,8 @@ data class RunRow(
     val source: String? = null,
     /** 0.18.57 the newer run of the same source that replaced this failed or stopped one */
     val replacedBy: String? = null,
+    /** #267 the one connection the flow runs on, in words ("Anthropic · sonnet"); null for an old flow */
+    val connection: String? = null,
 )
 /** A file two or more flows change: their merges will meet there. */
 data class FlowOverlap(val file: String, val flows: List<String>)
@@ -1165,7 +1167,8 @@ class FlowService(
                 if (rs.getString(8) != null) "worktree" else "folder", rs.getString(9), rs.getString(10)?.take(300),
                 rs.getString(11), rs.getString(12),
                 state?.path("usage")?.path("cost_usd")?.takeIf { it.isNumber && it.asDouble() > 0 }?.asDouble() ?: rs.getDouble(14),
-                rs.getString(1) == latest, rs.getString(15), rs.getString(16))
+                rs.getString(1) == latest, rs.getString(15), rs.getString(16),
+                state?.path("connection")?.path("label")?.asText("")?.ifBlank { null })
         }, *args)
     }
 
