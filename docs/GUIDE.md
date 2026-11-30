@@ -114,6 +114,15 @@ automate a task without any model. KeelBot writes one for you when you ask.
 **Start a flow › How big is it?** lists quick, implement, small, change and feature with their steps and estimate, and
 marks the one that fits your words (or fix for a bug). You pick. In keel TUI: `/flow [workflow] [idea…]`.
 
+**Start a flow › Run with** is the one connection the whole flow runs on (#267): an API connection that is set up
+(Anthropic, OpenAI, GitHub Copilot, Vertex AI, one local model server), or your connected session (the harness flow).
+Default: your default model's provider. Every step, review, goldfish review and KeelBot fix of the flow runs there. An
+agent whose own model is on another connection runs on this connection's model in this flow (the step line says so).
+When the connection is not there (no key, no login, no server), the flow stops and says "connection X is not
+connected"; it never switches to another connection or to the fake model by itself. Flows at once may each use their
+own connection. MCP: `keel_start_flow(connection="claude" | "local:<server>" | …)`; the Flow page header and
+`keel_status` say "Runs on".
+
 Each flow below has a short picture and what it asks you.
 
 ### feature

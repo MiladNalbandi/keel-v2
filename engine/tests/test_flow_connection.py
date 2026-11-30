@@ -302,3 +302,30 @@ def test_a_goldfish_review_of_a_session_flow_waits_for_a_person_to_pick_its_conn
     assert child["connection"]["provider"] == "claude" and child["workflow_id"] == "design-review"
     engine = client.app.state.engine
     assert set(engine.keys.get(kids[0]["thread_id"]) or {}) & set(conn.KEY_NAMES) == {"claude"}
+
+
+# ------------------------------------------------------------------ MCP: keel_start_flow picks ONE named session
+
+
+class _Api:
+    def __init__(self, sessions_):
+        self.s = sessions_
+
+    def get(self, route, **params):
+        return {"sessions": self.s}
+
+
+def test_keel_start_flow_names_one_session_never_the_last_one_seen():
+    from keel_engine.mcp_api import ApiError
+    from keel_engine.mcp_server import _the_session
+
+    one = {"id": "s1", "client": "claude-code", "connected": True, "bindable": True}
+    two = {"id": "s2", "client": "opencode", "connected": True, "bindable": True}
+    old = {"id": "s3", "client": "old", "connected": True, "bindable": False}
+    assert _the_session(_Api([one, old]), "demo", None, None)["id"] == "s1"          # the only bindable one
+    assert _the_session(_Api([one, two]), "demo", None, "s2")["id"] == "s2"          # this server's own session
+    assert _the_session(_Api([one, two]), "demo", "session:s1", "s2")["id"] == "s1"  # named wins
+    with pytest.raises(ApiError, match="name the one the flow runs on"):
+        _the_session(_Api([one, two]), "demo", None, None)
+    with pytest.raises(ApiError, match="not connected"):
+        _the_session(_Api([one]), "demo", "session:s9", None)

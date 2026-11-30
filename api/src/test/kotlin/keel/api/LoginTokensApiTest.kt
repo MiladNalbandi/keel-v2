@@ -116,10 +116,16 @@ class LoginTokensApiTest : ApiTest() {
         post("/api/projects/$pid/flows", mapOf("workflow_id" to "feature", "title" to "x")).andExpect(status().isOk)
         val sent = engine.lastBody("/threads")!!
         val keys = sent["keys"]
+        // #267 the flow runs on ONE connection (the default's provider): it gets that provider's key only
+        assertThat(sent["connection"]["provider"].asText()).isEqualTo("claude")
         assertThat(keys["claude"].asText()).isEqualTo(anthropicKey)
-        assertThat(keys["codex"].asText()).isEqualTo(openaiKey)
-        assertThat(keys["copilot"].asText()).isEqualTo("gho_SIGNIN-token")      // GitHub Models takes the old Copilot login's token
+        assertThat(keys.has("codex") || keys.has("copilot")).isFalse()
         assertThat(keys.has("claude_oauth") || keys.has("codex_auth")).isFalse()
+        // started on OpenAI: OpenAI's key only; on GitHub Copilot: the old Copilot login's token (GitHub Models takes it)
+        post("/api/projects/$pid/flows", mapOf("workflow_id" to "feature", "title" to "y", "connection" to "codex")).andExpect(status().isOk)
+        engine.lastBody("/threads")!!["keys"].let { assertThat(it["codex"].asText()).isEqualTo(openaiKey); assertThat(it.has("claude")).isFalse() }
+        post("/api/projects/$pid/flows", mapOf("workflow_id" to "feature", "title" to "z", "connection" to "copilot")).andExpect(status().isOk)
+        assertThat(engine.lastBody("/threads")!!["keys"]["copilot"].asText()).isEqualTo("gho_SIGNIN-token")
         assertThat(sent.toString()).doesNotContain(claudeToken).doesNotContain("codex-secret")
         // no plan windows or their thresholds any more
         assertThat(sent["settings"].has("usage_warn") || sent["settings"].has("usage_pause") || sent["settings"].has("provider_windows")).isFalse()

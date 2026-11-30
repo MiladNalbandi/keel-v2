@@ -101,6 +101,15 @@ was seen in the last 2 minutes; every `keel_session_next` call counts). From MCP
 A report is refused, with a plain reason, when the flow does not wait for the session (it runs, it waits for you, it
 ended), when it waits for another kind of report, or when another connected session took the work order.
 
+**One session per flow (#267).** A flow started on a connected session is tied to **that one session** (its id), not to
+"any session of the project". keel's MCP server makes a secret once per process and sends it with every session call;
+the session's id comes from it, so after a keel restart the same MCP server is the same session again, and no other
+client can act as it by knowing its id. Only that session gets the flow's work orders and may send its todos and
+reports; a report reaches the flow only through `keel_session_plan` / `keel_session_done` (a `report` in an ordinary
+answer is refused). A session of an older MCP server (no secret) is not offered for a new flow. From MCP:
+`keel_start_flow(engine="session")` runs on this server's own session (or the project's only connected one);
+`connection="session:<id>"` names one.
+
 **Safety, honestly**: the session runs its own tools, so keel cannot check them before they run, as it does for its
 own harness. keel checks the change **after each step**: its diff guard puts back what the step's phase does not
 allow (a plan step changes no file; `.keel/`, secrets and keel's never-touch list in every phase), the project's edit
@@ -108,9 +117,13 @@ tools run on the changed files, and a HEAD that moved (the session committed) is
 phase would not allow. All of it shows at the done gate (`data.session_findings`). The session is told never to
 commit, push or switch branches.
 
-**A session that is gone**: a step that waits while no session was seen for 10 minutes goes to the Inbox (and the Flow
-page says so): **keep waiting**, **run this step on keel's harness** (your API key; the next step goes back to the
-session), or **stop the flow**.
+**A session that is gone**: a step that waits while its session was not seen for 10 minutes goes to the Inbox (and the
+Flow page says so): **keep waiting**, **run this step on an API connection you pick** (your API key; the next step goes
+back to the session), **move this flow to another connected session**, or **stop the flow**. The two in the middle are
+yours only: keel never picks them, in any run mode, and an MCP client or an agent cannot answer them. Your answer names
+the connection or session, counts for this visit of the step only, and survives a keel restart. A goldfish review of a
+session flow's plan runs keel's own agents, so the plan gate asks you first which API connection it runs on (or
+cancel).
 
 The engine's routes (the api passes `/api/sessions*` on; every POST needs the MCP write level):
 `GET /sessions?project=`, `POST /sessions/open`, `POST /sessions/{id}/next`,
