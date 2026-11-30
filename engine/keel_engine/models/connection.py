@@ -25,7 +25,7 @@ LABELS = {"claude": "Anthropic", "codex": "OpenAI", "copilot": "GitHub Copilot",
           "local": "Local", "fake": "Fake model"}
 # the key names that carry a provider's login or config: only the connection's own may reach a call
 KEY_NAMES = ("claude", "codex", "copilot", "copilot_login", "vertex", "local")
-LEGACY = {"kind": "legacy", "label": "Several models (started before keel 0.42)"}
+LEGACY = {"kind": "legacy", "label": "Several models (started before keel 0.43)"}
 
 
 class BadConnection(ValueError):
@@ -171,7 +171,7 @@ def parse(value, models: dict | None = None) -> dict:
     k = conn.get("kind") or ("session" if conn.get("session") else "api")
     conn["kind"] = k
     if k == "legacy":
-        raise BadConnection("A new flow cannot start without a connection (legacy is only for flows from before keel 0.42).")
+        raise BadConnection("A new flow cannot start without a connection (legacy is only for flows from before keel 0.43).")
     if k == "session":
         if not str(conn.get("session") or "").strip():
             raise BadConnection("Name the connected session: session:<id>.")

@@ -42,7 +42,7 @@ class FlowConnections(
 
         fun label(conn: Map<String, Any?>): String {
             if (conn["kind"] == "session") return "Connected session · ${conn["client"] ?: "an MCP client"}"
-            if (conn["kind"] == "legacy" || conn["kind"] == null) return "Several models (started before keel 0.42)"
+            if (conn["kind"] == "legacy" || conn["kind"] == null) return "Several models (started before keel 0.43)"
             val p = conn["provider"] as? String ?: ""
             val m = (conn["model"] as? Map<*, *>)?.get("model") as? String
             val ep = (conn["endpoint"] as? String)?.let { " · $it" } ?: ""

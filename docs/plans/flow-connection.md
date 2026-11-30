@@ -92,7 +92,7 @@ The flow's state gets `connection` (set once at the start, `state.connection`; o
 {"kind": "api", "provider": "local", "endpoint": "gpu-box", "model": {"provider": "local", "mode": "api", "model": "gpu-box/qwen3"}, "label": "Local · gpu-box · qwen3"}
 {"kind": "api", "provider": "fake", "why": "picked | demo | KEEL_FAKE", "model": {...FAKE}, "label": "Fake model (KEEL_FAKE=1)"}
 {"kind": "session", "session": "3f9c…", "client": "Claude Code", "folder": "/…", "label": "Connected session · Claude Code"}
-{"kind": "legacy", "label": "Several models (started before keel 0.42)"}
+{"kind": "legacy", "label": "Several models (started before keel 0.43)"}
 ```
 
 **Identity: what "the same connection" means.**
@@ -146,7 +146,7 @@ that fails at the provider (wrong key, server down) fails the step as today: sam
 
 - A flow from before this change has no `connection`: the engine sets `{"kind": "legacy"}` at load and changes nothing
   else for it: its per-agent models, today's keys (`keysForThread`'s current set, as now) on resume, rewind and restart,
-  and today's session rule. The Flow page says "Runs on: several models (started before keel 0.42)", never a provider
+  and today's session rule. The Flow page says "Runs on: several models (started before keel 0.43)", never a provider
   it does not really use. A legacy flow with no models at all keeps today's behaviour too.
 - Every **new** thread has a non-legacy connection. `Engine.start_thread` refuses (400) a body without `connection`,
   except when it can derive one: the api always sends it; a test or a plugin start without it gets the provider of
