@@ -521,9 +521,13 @@ def _inbox_answer(api: KeelApi, qid: str) -> tuple[str, str]:
         a = api.get(f"/plugins/asks/{qid}") or {}
     except ApiError as exc:
         return "gone", str(exc)
+    from . import approvals
+
     if a.get("waiting"):
         return "waiting", ""
-    if a.get("status") in ("expired", "closed"):
+    if a.get("status") in ("expired", "closed") or (a.get("decision") != "allow" and not a.get("status") and (
+            a.get("why") or "") in (approvals.MCP_TIMEOUT_WHY, approvals.MCP_GONE_WHY, approvals.TIMEOUT_WHY)):
+        # #226 an older engine answers an ended card with no status: its words tell it from a person's no
         return "gone", a.get("why") or ""
     if a.get("decision") == "allow" and a.get("used_at"):
         return "used", f"{a.get('used_by') or ''}|{a.get('used_at')}"

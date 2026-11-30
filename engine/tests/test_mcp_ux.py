@@ -262,3 +262,40 @@ async def test_a_rule_edit_that_names_nothing_asks_nobody(monkeypatch, args, why
     text = await call(server(api, level="admin"), "keel_rule_edit", args)
     assert text.startswith("keel: cannot run") and why in text and "ok-" not in text, text
     assert api.box.new_cards() == 0
+
+
+@pytest.mark.parametrize("old_engine", [False, True])
+async def test_a_card_whose_time_ended_is_never_read_as_the_persons_no(monkeypatch, old_engine):
+    """#226 the engine ends an old MCP card lazily (in asked) while the api's row still waits, so the api passes the
+    engine's answer on. It says status: expired (and an older engine, with no status, is known by its words): the
+    agent reads "nobody answered, call again", never "the person said no"."""
+    from keel_engine import approvals
+    from keel_engine.events import EventBus
+
+    monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
+    now = [1000.0]
+    broker = approvals.Approvals(EventBus())
+    broker.clock = lambda: now[0]
+    engine_q = broker.ask_person("shop", "t", "x", key="k", client="Claude Code")
+    now[0] += approvals.MCP_TTL + 1
+    ended = broker.asked(engine_q["id"])                    # the engine's own answer, as the api passes it on
+    assert ended.get("status") == "expired" and ended["decision"] == "deny"
+    if old_engine:
+        ended.pop("status")
+    api = Api()
+    srv = server(api, level="admin")
+    first = await call(srv, "keel_stop_flow", {"thread_id": "t-1"})
+    qid = "p_000000000001"
+    real = api.box.handle
+
+    def handle(req):
+        if req.method == "GET" and req.url.path == f"/api/plugins/asks/{qid}":
+            return httpx.Response(200, json={**ended, "id": qid})
+        return real(req)
+
+    api.box.handle = handle
+    api.box.closed.add(qid)                                  # the api's row ends too (its sync), so a new card is asked
+    text = await call(srv, "keel_stop_flow", {"thread_id": "t-1", "confirm": token_of(first)})
+    assert "said no" not in text and not acted(api)
+    assert "not valid for this call" in text and 'confirm: "' in text     # a new token: ask again, the card is new
+    assert api.box.new_cards() == 2

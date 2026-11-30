@@ -230,7 +230,8 @@ class Approvals:
             return [dict(q) for q in self.questions.values() if not project or q["project"] == project]
 
     def asked(self, qid: str) -> dict:
-        """{waiting: true} until the person answers, then {decision: allow | deny, why} once."""
+        """{waiting: true} until the person answers, then {decision: allow | deny, why, status} once. #226 status:
+        approved | denied (the person) or expired | closed (nobody answered, the asker ended)."""
         with self._mcp_lock:
             self._expire_mcp()
         with self._lock:
@@ -265,7 +266,9 @@ class Approvals:
             self._born.pop(qid, None)
             self._askers.pop(qid, None)
             if q:
-                self.decided[qid] = dict(ans)
+                # #226 the status stays with the answer (as the api's row has it): an ended card (expired, closed) is
+                # never read as the person's no
+                self.decided[qid] = {**ans, "status": status}
                 while len(self.decided) > KEEP_DECIDED:
                     self.decided.pop(next(iter(self.decided)))
         if not q:

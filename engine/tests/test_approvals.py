@@ -109,7 +109,7 @@ def test_pending_asked_and_bad_answers(broker):
         broker.answer("p_000000000000", "once")
     assert missing.value.status == 404
     broker.answer(a["id"], "once")
-    assert broker.asked(a["id"]) == {"id": a["id"], "decision": "allow", "why": ""}
+    assert broker.asked(a["id"]) == {"id": a["id"], "decision": "allow", "why": "", "status": "approved"}
     with pytest.raises(approvals.ApprovalError):
         broker.asked(a["id"])                                    # read once
 
@@ -147,7 +147,7 @@ def test_the_routes_list_answer_and_poll(client):
     assert client.post(f"/approvals/{q['id']}", json={"decision": "maybe"}).status_code == 400
     r = client.post(f"/approvals/{q['id']}", json={"decision": "deny", "why": "not on Friday"})
     assert r.json() == {"id": q["id"], "decision": "deny"}
-    assert client.get(f"/approvals/{q['id']}").json() == {"id": q["id"], "decision": "deny", "why": "not on Friday"}
+    assert client.get(f"/approvals/{q['id']}").json() == {"id": q["id"], "decision": "deny", "why": "not on Friday", "status": "denied"}
     gone = client.post(f"/approvals/{q['id']}", json={"decision": "once"})
     assert gone.status_code == 404 and "answered already" in gone.json()["error"]
     assert client.get("/approvals/p_000000000000").status_code == 404
@@ -168,7 +168,7 @@ def test_plugin_asks_reach_the_broker_with_the_events_keel_sent_before(client):
     assert [x["id"] for x in client.get("/approvals").json()] == [q["id"]]
     assert client.get("/helper/permissions").status_code == 404             # KeelBot's route: its plugin is not here
     assert client.post(f"/approvals/{q['id']}", json={"decision": "once"}).status_code == 200
-    assert client.get(f"/plugins/ask/{q['id']}").json() == {"id": q["id"], "decision": "allow", "why": ""}
+    assert client.get(f"/plugins/ask/{q['id']}").json() == {"id": q["id"], "decision": "allow", "why": "", "status": "approved"}
     # the events keel 0.15.1 sent for it still go out (the api's notification), next to approval.*
     types = [e["type"] for e in client.bus.recent]
     assert types == ["approval.asked", "helper.permission", "helper.permission.answered", "approval.answered"]
@@ -227,7 +227,7 @@ def test_an_mcp_card_nobody_answered_ends_after_ten_minutes(broker):
     now[0] += approvals.MCP_TTL - 1
     assert broker.asked(q["id"]) == {"id": q["id"], "waiting": True}
     now[0] += 2
-    assert broker.asked(q["id"]) == {"id": q["id"], "decision": "deny", "why": approvals.MCP_TIMEOUT_WHY}
+    assert broker.asked(q["id"]) == {"id": q["id"], "decision": "deny", "why": approvals.MCP_TIMEOUT_WHY, "status": "expired"}
     assert events(broker, "approval.answered")[-1]["data"]["status"] == "expired"
     # the next same call asks again, with one new card
     assert broker.ask_person("shop", "t", "x", key=KEY, client="Claude Code")["id"] != q["id"]
@@ -253,7 +253,7 @@ def test_an_answer_after_the_ten_minutes_is_refused_and_allows_nothing(broker):
     with pytest.raises(approvals.ApprovalError) as err:
         broker.answer(q["id"], "once")
     assert err.value.status == 404 and "ended" in str(err.value)
-    assert broker.asked(q["id"]) == {"id": q["id"], "decision": "deny", "why": approvals.MCP_TIMEOUT_WHY}
+    assert broker.asked(q["id"]) == {"id": q["id"], "decision": "deny", "why": approvals.MCP_TIMEOUT_WHY, "status": "expired"}
     assert [e["data"]["status"] for e in events(broker, "approval.answered")] == ["expired"]
 
 
