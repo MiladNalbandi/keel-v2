@@ -456,10 +456,14 @@ ASK_WAIT = 600          # an acting tool waits this long for the person's answer
 ASK_POLL = 3
 
 
+PLUGIN_OFF = "plugin_off"     # the code of _plugin_on's refusal (refusal() reads it, never the words)
+
+
 def _plugin_on(api: KeelApi, pid: str, name: str):
     on = [p["name"] for p in api.get(f"/projects/{pid}/plugins") or [] if p.get("enabled")]
     if name not in on:
-        raise ApiError(f"The {extensions.title(name)} plugin is off for {pid}: turn it on in keel (Settings › Plugins).")
+        raise ApiError(f"The {extensions.title(name)} plugin is off for {pid}: turn it on in keel (Settings › Plugins).",
+                       body={"code": PLUGIN_OFF, "plugin": name})
 
 
 def refusal(fn, *a, **kw) -> str | None:
@@ -468,7 +472,8 @@ def refusal(fn, *a, **kw) -> str | None:
     try:
         fn(*a, **kw)
     except ApiError as exc:
-        if exc.status is None and "plugin is off" in str(exc) or exc.status is not None and 400 <= exc.status < 500:
+        off = exc.status is None and exc.body.get("code") == PLUGIN_OFF
+        if off or (exc.status is not None and 400 <= exc.status < 500):
             return str(exc)
         raise
     return None
@@ -588,6 +593,10 @@ class PartServer:
     registers a tool as keel's own are (only within this server's level and --allow; the part's read tools at read,
     its acting ones at write), and `act()` runs an acting tool as keel's own do (who acts, for the api's audit; with
     `confirm`, the person's OK through the client first)."""
+
+    # #222 act() takes a `precheck`, and the part tools' Inbox card is their gate (docs/plans/mcp-fewer-oks.md part A):
+    # a part reads this before it passes one (an older keel has no such attribute)
+    prechecks = True
 
     def __init__(self, reg, act, level: str):
         self._reg, self._act, self.level = reg, act, level
@@ -1083,7 +1092,8 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
     @reg(rw)
     async def keel_restore_doc(path: str, version: int | None = None, project: str | None = None, ctx: Context | None = None) -> str:
         """Put back a spec, knowledge section, ADR or runbook as it was in a stored version (default: the newest)."""
-        return await act(ctx, "keel_restore_doc", f"restore {path}", more.restore_doc, api, path, version, project)
+        return await act(ctx, "keel_restore_doc", f"restore {path}", more.restore_doc, api, path, version, project,
+                         precheck=more.restore_doc_precheck)
 
     # the parts' acting tools (CI/CD, Database, Git: by name, as keel 0.16.1 listed them); each asks in keel's Inbox first
     extensions.keel_mcp(PartServer(reg, act, "write"), api, guard, write=True)
@@ -1098,7 +1108,8 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
     @reg(rx)
     async def keel_delete_run(thread_id: str, project: str | None = None, ctx: Context | None = None) -> str:
         """Delete a finished flow from the project's run history (not one that runs or waits)."""
-        return await act(ctx, "keel_delete_run", f"delete the flow {thread_id} from the history", more.delete_run, api, thread_id, project)
+        return await act(ctx, "keel_delete_run", f"delete the flow {thread_id} from the history", more.delete_run, api, thread_id, project,
+                         precheck=more.delete_run_precheck)
 
     @reg(rw)
     async def keel_add_project(path: str, name: str | None = None, ctx: Context | None = None) -> str:
@@ -1226,12 +1237,14 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
                                 ctx: Context | None = None) -> str:
         """Keep KeelBot's changes of a chat (these paths, or all): keel runs the checks, then commits them."""
         return await act(ctx, "keel_keelbot_keep", f"keep {', '.join(paths) if paths else 'every change'} of chat {chat}",
-                         tui.keelbot_keep, api, chat, paths, message, project)
+                         tui.keelbot_keep, api, chat, paths, message, project,
+                         precheck=lambda _api, c, _p=None, _m="", project=None: tui.keelbot_precheck(_api, c, project=project))
 
     @reg(rx)
     async def keel_keelbot_undo(chat: str, path: str | None = None, project: str | None = None, ctx: Context | None = None) -> str:
         """Put back what KeelBot changed in a chat (one path, or every file)."""
-        return await act(ctx, "keel_keelbot_undo", f"put back {path or 'every file'} of chat {chat}", tui.keelbot_undo, api, chat, path, project)
+        return await act(ctx, "keel_keelbot_undo", f"put back {path or 'every file'} of chat {chat}", tui.keelbot_undo, api, chat, path, project,
+                         precheck=lambda _api, c, _p=None, project=None: tui.keelbot_precheck(_api, c, project=project, keep=False))
 
     # ---------------------------------------------------------------- 0.18.5 new workflows, rule packs and agents
 
@@ -1335,7 +1348,8 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
                                 ctx: Context | None = None) -> str:
         """Save a skill from a link to its SKILL.md (https, the raw file, at most 256 KB), and put it on these agents if
         given. Asks the person first."""
-        return await act(ctx, "keel_skill_import", f"save the skill at {url}", sk.import_url, api, url, agents, project)
+        return await act(ctx, "keel_skill_import", f"save the skill at {url}", sk.import_url, api, url, agents, project,
+                         precheck=sk.import_precheck)
 
     @reg(rw)
     async def keel_skill_attach(skill: str, agents: list[str], detach: bool = False, project: str | None = None,
@@ -1353,7 +1367,8 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         signed SKILL.md checked first, and put it on these agents if given. replace=true updates an installed one.
         Asks the person first."""
         return await act(ctx, "keel_skill_market_install", f"install the skill {name} from the marketplace",
-                         sk.market_install, api, name, version, agents, replace, project)
+                         sk.market_install, api, name, version, agents, replace, project,
+                         precheck=lambda _api, n, *_a: sk.market_precheck(_api, n, kind="skill"))
 
     # ---------------------------------------------------------------- 0.18.9 stacks
 
@@ -1407,7 +1422,8 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         """Install a stack from the marketplace's catalogs (keel_marketplace_search finds them) into the project, its
         signed YAML checked first. replace=true updates an installed one. Asks the person first."""
         return await act(ctx, "keel_stack_market_install", f"install the stack {name} from the marketplace",
-                         stk.market_install, api, name, version, replace, project)
+                         stk.market_install, api, name, version, replace, project,
+                         precheck=lambda _api, n, *_a: sk.market_precheck(_api, n, kind="stack"))
 
     @reg(ro)
     def keel_diagram(kind: Literal["flow", "workflow", "map-er", "map-system", "map-modules", "graph"], arg: str | None = None,
