@@ -114,6 +114,19 @@ class Recorder:
             self.errors += 1
             log.exception("safety history: could not take an event")
 
+    def add(self, pid: str, line: dict) -> None:
+        """#266 a line that comes from no event: keel-gate's verdict for an agent keel did not start (a Claude Code
+        session with keel's mod; safety/client_gate.py). Quick, never blocks, never raises."""
+        try:
+            if pid and isinstance(line, dict):
+                self._start()
+                self._q.put_nowait((str(pid), line))
+        except queue.Full:
+            self.errors += 1
+        except Exception:  # the record must never break a check
+            self.errors += 1
+            log.exception("safety history: could not take a client line")
+
     def _start(self) -> None:
         if self._thread is None:
             with self._lock:

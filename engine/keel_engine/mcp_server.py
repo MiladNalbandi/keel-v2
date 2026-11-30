@@ -817,6 +817,21 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         style most of the team's recent commits share, with recent subjects as examples. Changes nothing."""
         return guard(more.commit_style, api, project)
 
+    # #266 keel's Claude Code mod (clients/claude-code): JSON for the mod's own code
+    @reg(ro)
+    def keel_client_view(project: str | None = None) -> str:
+        """For keel's client mods, not for you: the project, its rules mode, flows and waiting items as JSON."""
+        from . import mcp_client
+        return guard(mcp_client.view, api, project)
+
+    @reg(ro)
+    def keel_gate_check(tool: str, input: dict | None = None, cwd: str | None = None, project: str | None = None,
+                        client: str = "Claude Code") -> str:
+        """For keel's client mods, not for you: keel-gate's verdict (allow, ask, deny) on one tool call, as JSON, and a
+        line in the project's History. Runs nothing."""
+        from . import mcp_client
+        return guard(mcp_client.gate_check, api, tool, input, cwd, project, client)
+
     @reg(ro)
     def keel_search(query: str, project: str | None = None, kind: Literal["text", "symbol"] = "text") -> str:
         """Search the project: text in code and docs (file:line), or a class, function or route in the code graph."""

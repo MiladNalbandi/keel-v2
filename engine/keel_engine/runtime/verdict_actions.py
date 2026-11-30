@@ -683,6 +683,25 @@ def _commit_style(a):
     return _result(True, note, detail)
 
 
+async def gate_check_action(a):
+    return await asyncio.to_thread(_gate_check, a)
+
+
+def _gate_check(a):
+    """#266 keel-gate's verdict on one tool call of an agent keel did not start (keel's Claude Code mod, over MCP's
+    keel_gate_check): note is the decision, detail the verdict as JSON, and update.history the History line the route
+    writes. Runs nothing, changes nothing."""
+    import json
+
+    from ..safety import client_gate
+
+    p = a.params or {}
+    tool, ti = str(p.get("tool") or ""), p.get("input") if isinstance(p.get("input"), dict) else {}
+    verdict = client_gate.check(a.root, tool, ti, p.get("cwd") if isinstance(p.get("cwd"), str) else None)
+    line = client_gate.line(verdict, tool, ti, str(p.get("client") or client_gate.CLIENT))
+    return _result(True, verdict["decision"], json.dumps(verdict), {"history": [line] if line else []})
+
+
 async def audit(a):
     return await asyncio.to_thread(_audit, a)
 

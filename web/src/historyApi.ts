@@ -7,7 +7,8 @@ export type Tier = "T0" | "T1" | "T2" | "T3";
 export type HistoryLine = {
   seq: number; at?: string; thread?: string; step?: string; agent?: string; source?: string;
   kind: "read" | "write" | "edit" | "tool" | "approval"; tool?: string; server?: string | null; text?: string; path?: string | null;
-  action: "allow" | "deny"; ok?: boolean; tier?: Tier | null; rule?: string | null; reason?: string | null; undo?: string | null;
+  /** #266 ask: keel-gate asked the person first (a Claude Code session with keel's mod; source "client") */
+  action: "allow" | "deny" | "ask"; ok?: boolean; tier?: Tier | null; rule?: string | null; reason?: string | null; undo?: string | null;
   /** approval lines: the person's answer (once | always | deny), or none when nobody answered */
   answer?: string | null; status?: string; by?: string | null;
   hash?: string; prev?: string;

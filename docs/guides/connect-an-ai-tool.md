@@ -40,6 +40,18 @@ To see the ready lines for each level (the Claude Code line and the Claude Deskt
 keel2 mcp --print-config
 ```
 
+## keel inside Claude Code (the mod)
+
+The keel mod puts keel into your Claude Code session: a short brief from keel at the start, keel-gate before each
+command and file edit (T3 refused, T2 asks you), a status line, a band when a gate waits, a keel pane with Approve,
+and `/keel`. It starts its own `keel2 mcp --write`. Install it at the Claude Code prompt:
+
+```
+/plugin install keel --marketplace MiladNalbandi/keel-v2
+```
+
+What it does and its settings: `clients/claude-code/README.md`.
+
 ## Other tools: Help › Start here
 
 Open **Help › Start here** in the dashboard. It is a 5-step checklist. **Step 3** shows the command to connect

@@ -1,0 +1,26 @@
+{
+  "name": "keel",
+  "version": "0.1.0",
+  "description": "keel inside Claude Code: keel's brief, flows and gates beside the chat, and keel-gate before each command and file edit",
+  "author": { "name": "Milad Nalbandi" },
+  "homepage": "https://github.com/MiladNalbandi/keel-v2/tree/main/clients/claude-code",
+  "types": "./types/index.d.ts",
+  "mcpServers": {
+    "keel": { "command": "keel2", "args": ["mcp", "--write"] }
+  },
+  "userConfig": {
+    "guard": {
+      "type": "string",
+      "title": "keel-gate",
+      "description": "on: keel judges commands, edits and reads, and Claude Code decides when keel does not answer. strict: changes are refused while keel does not answer. off: no check.",
+      "options": ["on", "strict", "off"],
+      "default": "on"
+    },
+    "client": {
+      "type": "string",
+      "title": "Name in keel's History",
+      "description": "The name keel's History shows for this agent's calls.",
+      "default": "Claude Code"
+    }
+  }
+}

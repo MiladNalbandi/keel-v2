@@ -1,0 +1,11 @@
+{
+  "name": "keel",
+  "owner": { "name": "Milad Nalbandi" },
+  "plugins": [
+    {
+      "name": "keel",
+      "source": "./clients/claude-code",
+      "description": "keel inside Claude Code: keel's brief, flows and gates beside the chat, and keel-gate before each command and file edit"
+    }
+  ]
+}
