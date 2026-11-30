@@ -56,6 +56,7 @@ import yaml
 
 from .. import config
 from . import stacks
+from ..tools import worktrees
 from ..tools.git import git as git_run
 
 log = logging.getLogger(__name__)
@@ -180,9 +181,14 @@ def approve(key: str, project: str, stack: str, by: str = "person") -> None:
         os.replace(tmp, f)
 
 
+def _main(root: str) -> str:
+    """The project folder of `root`: its own, or the main project of one of keel's flow worktrees."""
+    return worktrees.project_of(root) or root
+
+
 def project_id(root: str) -> str:
     """The id keel knows this folder's project by (a worktree counts as its project), else the folder's name."""
-    main = os.path.realpath(root.split("/.keel/worktrees/", 1)[0])
+    main = os.path.realpath(_main(root))
     for name, r in known_roots():
         if os.path.realpath(r) == main:
             return name
@@ -358,7 +364,7 @@ def known_roots() -> list[tuple[str, str]]:
         real = os.path.realpath(root)
         out.setdefault(real, (os.environ.get("KEEL_PROJECT_NAME") or Path(root).name) if real == ws else Path(root).name)
     return [(name, root) for root, name in sorted(out.items(), key=lambda x: x[1])
-            if os.path.isdir(root) and "/.keel/worktrees/" not in root + "/"]
+            if os.path.isdir(root) and not worktrees.is_worktree(root)]
 
 
 def needs(projects: list[tuple[str, str]]) -> list[dict]:
@@ -648,7 +654,7 @@ SYSTEM = SystemSetup()
 
 def system_check(root: str) -> tuple[bool, str, list[dict]]:
     """(ready, what is wrong, the stacks that need something) for one project's folder, right now, without waiting."""
-    main = root.split("/.keel/worktrees/", 1)[0]
+    main = _main(root)
     items = needs([(project_id(main), root)])
     if not items:
         return True, "", items
@@ -669,7 +675,7 @@ def wait_system(root: str, progress: Callable[..., None] | None = None, timeout:
     if ok or mode() != "container":
         return ok, why
     say = progress or (lambda *_a, **_k: None)
-    main = root.split("/.keel/worktrees/", 1)[0]
+    main = _main(root)
     SYSTEM.request(main)
     say(f"waiting for keel's stack setup: {SYSTEM.status().get('line') or why}", tool="stack_setup")
     done = SYSTEM.wait(timeout, tick=lambda: say(f"waiting: {SYSTEM.status().get('line') or 'stack setup'}",
@@ -695,7 +701,7 @@ def _git(root: str, *args: str) -> str | None:
 
 def is_worktree(root: str) -> bool:
     """A linked git worktree (its own git dir differs from the repository's), or one of keel's (.keel/worktrees/)."""
-    if "/.keel/worktrees/" in os.path.realpath(root) + "/":
+    if worktrees.is_worktree(os.path.realpath(root)) or worktrees.is_worktree(root):
         return True
     own, common = _git(root, "rev-parse", "--absolute-git-dir"), _git(root, "rev-parse", "--git-common-dir")
     if not own or not common:

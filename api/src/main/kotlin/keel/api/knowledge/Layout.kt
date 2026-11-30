@@ -52,6 +52,48 @@ data class Layout(
         /** The layout of a project with no `layout:` key and no keel files yet (engine layout.NEW_PROJECT). */
         const val NEW_PROJECT = "keel"
 
+        /** #246 the parts of .keel/ agents may read and write in a store (engine layout.STORE_DOCS); the rest is private. */
+        val STORE_DOCS = setOf("specs", "knowledge", "adr", "RUNNING.md", "CLAUDE.md", "hunts", "hunt", "chats", "docs")
+
+        /** #246 "docs" or "private": where a logical .keel/<name>/… path goes in a store. */
+        fun storePart(logical: String): String {
+            val parts = logical.replace('\\', '/').split('/')
+            return if (parts.size > 1 && parts[1] in STORE_DOCS) "docs" else "private"
+        }
+
+        /**
+         * #246 the real file of [logical], a path as keel names it (.keel/specs/x.md, .keel/config.yml, …): in the
+         * project ([root]/[logical]) when [store] is null (legacy, export), else in the store's docs/ or private/ part
+         * (engine layout.keel_file; keep the two in step). `..`, absolute paths, .keel/worktrees and links that leave
+         * the store are refused.
+         */
+        fun keelFile(root: Path, logical: String, store: Path?): Path {
+            val raw = logical.replace('\\', '/')
+            val parts = raw.split('/')
+            require(!raw.startsWith("/") && !raw.startsWith("~") && parts[0] == ".keel" && parts.drop(1).none { it in setOf("", ".", "..") }) {
+                "'$logical' is not a path in keel's files (.keel/…)"
+            }
+            require(!(parts.size > 1 && parts[1] == "worktrees")) { "keel's flow worktrees are not keel files" }
+            if (store == null) return parts.fold(root) { p, x -> p.resolve(x) }
+            val base = store.resolve(storePart(raw))
+            val f = parts.drop(1).fold(base) { p, x -> p.resolve(x) }
+            val real = realish(f)
+            val top = realish(base)
+            require(real == top || real.startsWith(top)) { "'$logical' leaves this project's keel storage" }
+            return f
+        }
+
+        /** The real path of [p] as far as it exists (links followed), the rest appended. */
+        private fun realish(p: Path): Path {
+            var head = p.toAbsolutePath().normalize()
+            val tail = ArrayDeque<String>()
+            while (!Files.exists(head) && head.parent != null) {
+                tail.addFirst(head.fileName.toString())
+                head = head.parent
+            }
+            return tail.fold(head.toRealPath()) { acc, x -> acc.resolve(x) }
+        }
+
         fun missingText(target: String) = "this project keeps keel's files in $target; add that folder too: keel2 add $target"
 
         fun rawConfig(root: Path): Map<String, Any?> {

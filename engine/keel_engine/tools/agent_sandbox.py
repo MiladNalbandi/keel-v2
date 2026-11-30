@@ -186,8 +186,9 @@ def _inside(path: str, folder: str) -> bool:
 def _project(path: str) -> str:
     """The folder that stays open: a flow's worktree (<project>/.keel/worktrees/<name>) keeps its whole project open,
     because its .git file points into the project's .git."""
-    cut = path.find("/.keel/worktrees/")
-    return path[:cut] if cut > 0 else path
+    from . import worktrees
+
+    return worktrees.project_of(path) or path
 
 
 def _bwrap_argv(argv: list[str], hide: list[str], keep: str | None, cwd: str | None = None,
