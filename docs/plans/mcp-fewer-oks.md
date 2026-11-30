@@ -135,7 +135,8 @@ does anything:
   schema and removed before forwarding, and `OUT_OF_BAND` matched by the `__` name. Part A may ship without the
   gateway row: its blocking ask stays the gate until then.
 - A client that shows forms (elicitation) keeps its form, as today. A call covered by an OK (part B) skips the form
-  too: the person said yes already.
+  too: the person said yes already. Built (PR #280): the five part tools are the exception, they show no form and
+  ask in the Inbox only (in every confirm mode), because the Inbox card is their gate.
 
 ### 3.4 Clear words (#226)
 - A "no" from the person: "keel: not done, the person said no in keel's Inbox: <why>" for every tool, the gateway's

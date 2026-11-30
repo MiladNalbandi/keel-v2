@@ -14,3 +14,11 @@
 - [x] 3.1 `precheck` in `act()` / `PartServer.act`; prechecks for db change, pr create, ci rerun, rule edit, review posts
 - [x] 3.2 the "no" words; the card names the client(s) and project; web card shows them
 - [x] 3.3 whole engine, plugins, api, web suites and the build
+
+## 4. Review round 1 (PR #280)
+- [x] 4.1 the part tools keep their Inbox card in token mode too (tests: 5 tools × default/token × with/without `--yes`)
+- [x] 4.2 the engine ends old MCP cards in `pending()` and before `answer()`; an answer to an ended card is refused
+- [x] 4.3 the other prechecks of plan 3.2: KeelBot keep/undo, skill import, market installs, delete run, restore doc, review checkout
+- [x] 4.4 tests: a precheck that fails itself still asks; the words after a failed call after `take`
+- [x] 4.5 the parts refuse on a keel without part A (no act, or no `PartServer.prechecks`); `refusal()` reads a code
+- [x] 4.6 CONTRACT, GUIDE and this spec: the card is the OK, Inbox only in token mode too, restarts, the frozen row count
