@@ -394,3 +394,33 @@ def test_a_switch_git_refuses_for_local_changes_can_stash_them_and_go_on(tmp_pat
     run("switch", "-q", "feat/x")
     run("stash", "pop")
     assert (repo / "spec.md").read_text() == "my unsaved work\n"           # nothing lost
+
+
+class _OldKeel:
+    """A keel before 0.16.1: its PartServer has no act()."""
+
+
+class _BeforePartA:
+    """A keel from 0.16.1 to before part A: act() has no precheck, and its PartServer no `prechecks`."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def act(self, ctx, name, what, fn, *a, confirm=False, **kw):
+        assert "precheck" not in kw
+        self.calls.append((name, confirm))
+        return fn(*a, **kw)
+
+
+@pytest.mark.parametrize("srv", [_OldKeel(), _BeforePartA()])
+def test_an_older_keel_never_runs_a_part_tool_ungated(srv):
+    """#227 the part tool's own ask is gone: on a keel without the Inbox card as gate it refuses (never runs), and a
+    precheck never reaches an older act()."""
+    ran = []
+    fn = lambda *a, **kw: ran.append(a) or "ran"  # noqa: E731
+    run = git_mcp._acting(srv, lambda f, *a, **kw: f(*a, **kw))
+    out = asyncio.run(run(None, "keel_git_push", "push the branch", fn, "x", confirm=True, precheck=lambda *a, **kw: None))
+    assert out.startswith("keel: this keel cannot ask the person") and "push the branch" in out and not ran
+    if isinstance(srv, _BeforePartA):
+        assert asyncio.run(run(None, "keel_x", "read", fn, "x", precheck=lambda *a, **kw: None)) == "ran"
+        assert srv.calls == [("keel_x", False)]

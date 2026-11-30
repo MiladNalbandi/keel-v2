@@ -493,16 +493,20 @@ def _refused(exc: ApiError) -> bool:
 
 
 def post_precheck(api: KeelApi, thread_id: str | None = None, *_a, project: str | None = None, pr: int | None = None,
-                  merge: bool = False) -> str | None:
+                  merge: bool = False, branch: str | None = None, checkout: bool = False) -> str | None:
     """#222 why a post on GitHub or GitLab cannot work, before keel asks anyone: a branch review (it has no threads and
     no pull request), an unknown thread, a merge of a closed pull request. A 4xx of the api (no such pull request) is
-    the reason; keel down raises, and then keel asks as before."""
+    the reason; keel down raises, and then keel asks as before. `checkout`: a branch review has no pull request to
+    check out (the api's checkout needs one)."""
     try:
-        _pid, v = _open(api, project, pr, None)
+        _pid, v = _open(api, project, pr, branch if checkout else None)
     except ApiError as exc:
         if _refused(exc):
             return str(exc)
         raise
+    if v.get("kind") != "pr" and checkout:
+        return (f"{_name(v)} is a branch review: there is no pull request to check out (git switch {v.get('branch') or 'the branch'} "
+                "does it, or name a pull request: pr).")
     if v.get("kind") != "pr":
         return "a branch review is not on GitHub or GitLab: name its pull request (pr)."
     if merge and str(v.get("state") or "").lower() in ("closed", "merged"):
@@ -512,15 +516,24 @@ def post_precheck(api: KeelApi, thread_id: str | None = None, *_a, project: str 
     return None
 
 
+TOO_OLD = ("keel: this keel cannot ask the person before it lets a tool {what}, so nothing was done. Update keel "
+           "(keel 0.16.1 or newer asks first).")
+
+
 def _acting(srv, guard):
     """keel's way to run an acting tool (keel 0.16.1: who acts, and with `confirm` the person's OK through the client
-    first; PartServer.act in keel_engine/mcp_server.py). A keel before 0.16.1 has none: then the tool runs as it did."""
+    first; PartServer.act in keel_engine/mcp_server.py). A keel before 0.16.1 has none: then a tool that needs the
+    person's OK refuses (it never runs without it), and the others run as they did. #222 a keel before part A has no
+    precheck (PartServer.prechecks): the tool then asks as before, without one."""
     act = getattr(srv, "act", None)
+    prechecks = bool(getattr(srv, "prechecks", False))
 
     async def run(ctx, name: str, what: str, fn, *a, confirm: bool = False, precheck=None, **kw) -> str:
         if act is None:
+            if confirm:
+                return TOO_OLD.format(what=what)
             return guard(fn, *a, **kw)
-        if precheck is not None:        # #222 a keel before part A has no precheck
+        if precheck is not None and prechecks:
             kw["precheck"] = precheck
         return await act(ctx, name, what, fn, *a, confirm=confirm, **kw)
 
@@ -727,7 +740,9 @@ def register(srv, api: KeelApi, guard, write: bool) -> None:
                                    ctx: Context | None = None) -> str:
         """Code Review plugin: the project folder moves to the review's branch (git checkout). The person says yes first."""
         return await act(ctx, "keel_review_checkout", "check out the review's branch in the project folder", review_checkout, api, project, pr,
-                         branch, confirm=True)
+                         branch, confirm=True,
+                         precheck=lambda _api, project=None, pr=None, branch=None: post_precheck(_api, project=project, pr=pr, branch=branch,
+                                                                                                checkout=True))
 
     @srv.tool(annotations=merge, structured_output=False)
     async def keel_review_merge(method: Literal["merge", "squash", "rebase"] = "merge", delete_branch: bool = False, project: str | None = None,

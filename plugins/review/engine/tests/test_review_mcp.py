@@ -212,6 +212,8 @@ def test_what_posts_to_the_host_asks_the_person_first(tool, args):
     ("keel_review_resolve", {"thread_id": "th9", "pr": 7}, "there is no thread th9"),
     ("keel_review_submit", {"event": "APPROVE"}, "a branch review is not on GitHub or GitLab"),
     ("keel_review_merge", {"pr": 7}, "pull request #7 is merged already"),
+    ("keel_review_checkout", {"branch": "feat/paging"}, "branch feat/paging is a branch review: there is no pull request to check out"),
+    ("keel_review_checkout", {}, "is a branch review"),
 ])
 def test_a_post_that_cannot_work_asks_nobody(tool, args, why, monkeypatch):
     """#222 the precheck's reason goes back at once: no card in keel's Inbox, nothing posted."""
@@ -399,3 +401,33 @@ def test_keel_only_actions_need_no_question():
     assert asyncio.run(call("keel_review_viewed", {"path": "src/Prefs.kt", "pr": 7})).startswith("src/Prefs.kt is viewed")
     assert asyncio.run(call("keel_review_check", {"thread_id": "th1", "pr": 7})).startswith("Thread th1:")
     assert not [c for c in s.calls if c[1].endswith("/plugins/ask")]
+
+
+class _OldKeel:
+    """A keel before 0.16.1: its PartServer has no act()."""
+
+
+class _BeforePartA:
+    """A keel before part A: act() takes no precheck, and its PartServer has no `prechecks`."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def act(self, ctx, name, what, fn, *a, confirm=False, **kw):
+        assert "precheck" not in kw
+        self.calls.append((name, confirm))
+        return "asked" if confirm else fn(*a, **kw)
+
+
+def test_an_older_keel_never_runs_a_post_ungated_and_gets_no_precheck():
+    ran = []
+    fn = lambda *a, **kw: ran.append(a) or "ran"  # noqa: E731
+    guard = lambda f, *a, **kw: f(*a, **kw)  # noqa: E731
+    old = mcp_tools._acting(_OldKeel(), guard)
+    out = asyncio.run(old(None, "keel_review_merge", "merge #7 (merge)", fn, "x", confirm=True, precheck=lambda *a, **kw: None))
+    assert out.startswith("keel: this keel cannot ask the person") and not ran
+    assert asyncio.run(old(None, "keel_review_comment", "add a draft comment", fn, "x")) == "ran"     # no OK needed: as before
+    before = _BeforePartA()
+    run = mcp_tools._acting(before, guard)
+    assert asyncio.run(run(None, "keel_review_merge", "merge", fn, "x", confirm=True, precheck=lambda *a, **kw: None)) == "asked"
+    assert before.calls == [("keel_review_merge", True)]

@@ -59,14 +59,23 @@ def git_precheck(api: KeelApi, op: str, project: str | None = None, **body) -> s
     return {"what": "push the branch", "command": f"git push {branch or ''}".strip()}
 
 
+TOO_OLD = ("keel: this keel cannot ask the person in its Inbox before it lets a tool {what}, so nothing was done. "
+           "Update keel to the version of this plugin.")
+
+
 def _acting(srv, guard):
     """keel's way to run an acting tool (keel 0.16.1: who acts, and with `confirm` the person's OK through the client
-    first; PartServer.act in keel_engine/mcp_server.py). A keel before 0.16.1 has none: then the tool runs as it did."""
+    first; PartServer.act in keel_engine/mcp_server.py). #227 this tool's own ask is gone: its gate is keel's Inbox card
+    (docs/plans/mcp-fewer-oks.md part A, PartServer.prechecks). A keel without it (no act, or one before part A) would
+    run it without the person's OK under --yes, so the tool refuses there; it never runs ungated."""
     act = getattr(srv, "act", None)
+    part_a = act is not None and bool(getattr(srv, "prechecks", False))
 
     async def run(ctx, name: str, what: str, fn, *a, confirm: bool = False, precheck=None, **kw) -> str:
-        if act is None:
-            return guard(fn, *a, **kw)
+        if not part_a:
+            if confirm or act is None:
+                return TOO_OLD.format(what=what)
+            return await act(ctx, name, what, fn, *a, **kw)
         return await act(ctx, name, what, fn, *a, confirm=confirm, precheck=precheck, **kw)
 
     return run
