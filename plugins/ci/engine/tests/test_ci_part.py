@@ -258,14 +258,18 @@ class CiApi:
         return httpx.Response(404, json={"error": f"No route {path}"})
 
 
+@pytest.mark.parametrize("mode", ["default", "token"])
 @pytest.mark.parametrize("yes", [False, True])
-def test_the_rerun_asks_in_keels_inbox_and_a_token_alone_does_nothing(monkeypatch, tmp_path, yes):
+def test_the_rerun_asks_in_keels_inbox_and_a_token_alone_does_nothing(monkeypatch, tmp_path, yes, mode):
     # #227 (docs/plans/mcp-fewer-oks.md 3.3): out of band, a token at once, its card stays under --yes
     import httpx
     from conftest import ENGINE
     from keel_engine import extensions, mcp_server
 
-    monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
+    if mode == "token":     # the part tools keep their Inbox card in token mode too
+        monkeypatch.setenv("KEEL_MCP_CONFIRM", "token")
+    else:
+        monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
     monkeypatch.delenv("KEEL_PROJECT", raising=False)
     monkeypatch.setenv("KEEL_PLUGIN_PATHS", str(ENGINE))
     monkeypatch.setenv("KEEL_PLUGIN_ADDONS", "keel_plugin_ci")

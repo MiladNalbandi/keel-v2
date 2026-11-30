@@ -241,16 +241,25 @@ async def _call(srv, tool, args):
         return r.content[0].text
 
 
+def _mode(monkeypatch, mode):
+    """The confirm mode: keel's default, or KEEL_MCP_CONFIRM=token (the part tools keep their Inbox card in both)."""
+    if mode == "token":
+        monkeypatch.setenv("KEEL_MCP_CONFIRM", "token")
+    else:
+        monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
+
+
 def _token(text: str) -> str:
     import re
 
     return re.search(r'confirm: "(ok-[^"]+)"', text).group(1)
 
 
+@pytest.mark.parametrize("mode", ["default", "token"])
 @pytest.mark.parametrize("yes", [False, True])
 @pytest.mark.parametrize("tool,args", PART_CALLS)
-def test_a_part_tool_returns_a_token_at_once_and_a_token_alone_does_nothing(monkeypatch, tool, args, yes):
-    monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
+def test_a_part_tool_returns_a_token_at_once_and_a_token_alone_does_nothing(monkeypatch, tool, args, yes, mode):
+    _mode(monkeypatch, mode)
     s = GitPartApi()
     srv = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=s), yes=yes)
     first = asyncio.run(_call(srv, tool, args))

@@ -9,7 +9,8 @@ TTL seconds. Elicitation, where it works, and --yes stay as they were.
 The model reads that answer, so it could send the token back by itself. So keel also puts the question in its Inbox
 (engine approvals, POST /api/projects/{pid}/plugins/ask): the person approves it there, out of the model's reach. For
 the dangerous kinds ([OUT_OF_BAND]: deletes, pushes, stops, model changes, a push gate turned off) the token alone
-does nothing: the Inbox's approval decides (KEEL_MCP_CONFIRM=token: the token alone, as before). For the others the
+does nothing: the Inbox's approval decides (KEEL_MCP_CONFIRM=token: the token alone, as before, except for the part
+tools of INBOX_EVEN_WITH_YES, which keep their Inbox card in every mode). For the others the
 token works as before, and an approval in the Inbox counts too.
 
     first call (no form)  ──► nothing done; token t (tool + arguments, once) + a question in keel's Inbox
@@ -66,12 +67,16 @@ def token_only() -> bool:
 
 
 def inbox_always(name: str) -> bool:
-    """True for a part tool of INBOX_EVEN_WITH_YES: its Inbox card is asked under --yes and instead of a form."""
-    return name in INBOX_EVEN_WITH_YES and not token_only()
+    """True for a part tool of INBOX_EVEN_WITH_YES: its Inbox card is asked under --yes and instead of a form, in every
+    confirm mode (KEEL_MCP_CONFIRM=token too: before #227 their own ask gated them in every mode)."""
+    return name in INBOX_EVEN_WITH_YES
 
 
 def out_of_band(name: str, action: str | None = None) -> bool:
-    """True when this call needs the person's approval in keel's Inbox (the token alone is not enough)."""
+    """True when this call needs the person's approval in keel's Inbox (the token alone is not enough). The part tools
+    of INBOX_EVEN_WITH_YES are always so; KEEL_MCP_CONFIRM=token makes the token alone enough for the others."""
+    if name in INBOX_EVEN_WITH_YES:
+        return True
     if token_only():
         return False
     return name in OUT_OF_BAND or (name == "keel_run_action" and action in OUT_OF_BAND_ACTIONS)

@@ -258,10 +258,15 @@ class DbPartApi(DbApi):
         return super().__call__(req)
 
 
+@pytest.mark.parametrize("mode", ["default", "token"])
 @pytest.mark.parametrize("yes", [False, True])
-def test_its_acting_tool_asks_in_keels_inbox_once_and_a_token_alone_does_nothing(no_project, monkeypatch, yes):
+def test_its_acting_tool_asks_in_keels_inbox_once_and_a_token_alone_does_nothing(no_project, monkeypatch, yes, mode):
     # #227 (docs/plans/mcp-fewer-oks.md 3.3): one card (the act() card, no inner ask), a token at once, also under --yes
-    monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
+    # and in token mode (KEEL_MCP_CONFIRM=token)
+    if mode == "token":
+        monkeypatch.setenv("KEEL_MCP_CONFIRM", "token")
+    else:
+        monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
     box = _inbox_mod()
     s = DbPartApi()
     srv = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=httpx.MockTransport(s)), yes=yes)
