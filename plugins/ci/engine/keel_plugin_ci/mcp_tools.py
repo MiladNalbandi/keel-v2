@@ -45,8 +45,9 @@ def ci_precheck(api: KeelApi, run_id: int, project: str | None = None) -> str | 
     if off:
         return off
     try:
-        github = api.get("/github") or {}
-    except ApiError:            # /api/github is on the MCP admin level: below it keel cannot tell, so it asks as before
+        # the CI part's own route (only set: true | false) works at --write; /api/github stays admin
+        github = api.get(f"/projects/{pid}/ci/github") or {}
+    except ApiError:            # a keel api before this route cannot tell: it asks as before
         github = {}
     if not github.get("set", True):
         return "keel has no GitHub token (Settings › Connections › GitHub)."

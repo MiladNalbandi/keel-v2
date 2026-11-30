@@ -249,9 +249,9 @@ class CiApi:
             return httpx.Response(200, json=[{"id": "shop", "name": "shop", "root": "/workspace/shop"}])
         if path == "/api/projects/shop/plugins":
             return httpx.Response(200, json=[{"name": "ci", "enabled": True}])
-        if path == "/api/github" and self.token is None:     # the MCP write level cannot read it (admin only)
+        if path == "/api/github":           # admin only (McpLevels ADMIN_PREFIXES): keel2 mcp --write never gets it
             return httpx.Response(403, json={"error": "This needs the MCP admin level"})
-        if path == "/api/github":
+        if path == "/api/projects/shop/ci/github" and self.token is not None:   # None: a keel api before this route
             return httpx.Response(200, json={"set": self.token})
         if req.method == "POST" and path == "/api/projects/shop/ci/runs/11/rerun":
             self.reruns.append(11)
@@ -290,7 +290,7 @@ def test_the_rerun_asks_in_keels_inbox_and_a_token_alone_does_nothing(monkeypatc
     srv = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=httpx.MockTransport(none)))
     out = asyncio.run(box.call(srv, "keel_ci_rerun", {"run_id": 11}))
     assert out.startswith("keel: cannot run") and "no GitHub token" in out and none.box.new_cards() == 0
-    # keel cannot tell (GET /api/github is admin only): it asks as before, with the card's command
+    # keel cannot tell (an api before GET /projects/{pid}/ci/github): it asks as before, with the card's command
     hidden = CiApi(token=None)
     srv = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=httpx.MockTransport(hidden)))
     assert "keel put the question in its Inbox" in asyncio.run(box.call(srv, "keel_ci_rerun", {"run_id": 11}))

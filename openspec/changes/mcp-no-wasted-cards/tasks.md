@@ -22,3 +22,7 @@
 - [x] 4.4 tests: a precheck that fails itself still asks; the words after a failed call after `take`
 - [x] 4.5 the parts refuse on a keel without part A (no act, or no `PartServer.prechecks`); `refusal()` reads a code
 - [x] 4.6 CONTRACT, GUIDE and this spec: the card is the OK, Inbox only in token mode too, restarts, the frozen row count
+
+## 5. Review round 2 (PR #280)
+- [x] 5.1 the engine's answer keeps `status` (expired, closed); `_inbox_answer` also reads an older engine's timeout words as ended (#226)
+- [x] 5.2 `keel_ci_rerun`'s precheck reads `GET /api/projects/{pid}/ci/github` (`set` only), tested through the real MCP level guard (#222)

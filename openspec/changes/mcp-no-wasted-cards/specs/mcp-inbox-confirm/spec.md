@@ -66,7 +66,8 @@ Prechecks (#222): `keel_db_change` (no connection), `keel_keelbot_keep` / `keel_
 left to keep or put back), `keel_skill_import` (a link keel cannot fetch from: not http(s), no host, an unknown host, a
 local or private address), `keel_skill_market_install` / `keel_stack_market_install` (a name no catalog lists),
 `keel_delete_run` (the flow runs, waits or can still be resumed), `keel_restore_doc` (no stored version),
-`keel_review_checkout` (a branch review), `keel_pr_create` (on the base branch), `keel_ci_rerun` (no GitHub token),
+`keel_review_checkout` (a branch review), `keel_pr_create` (on the base branch), `keel_ci_rerun` (no GitHub token: it
+reads `GET /api/projects/{pid}/ci/github`, which says only `set: true | false` and works at `--write`),
 `keel_rule_edit` (nothing named), and the review posts (a branch review, an unknown thread, a merge of a closed pull
 request). A call that fails after `take` SHALL say "keel: it was not done (…); call again to ask the person again" and
 SHALL NOT run again.
@@ -81,7 +82,13 @@ SHALL NOT run again.
 
 ### Requirement: Clear words
 A no SHALL read "keel: not done, the person said no in keel's Inbox: <why>" for every tool, and the card SHALL name
-the client(s) that asked and the project.
+the client(s) that asked and the project. A card that ended unanswered (its time, its askers, a restart) SHALL never
+read as the person's no: the engine's answer keeps its `status` (`expired`, `closed`), as the api's row does, and the
+agent is asked to call again.
+
+#### Scenario: the card's time ended
+- **WHEN** the agent sends its token after the card's 10 minutes, and the engine ends the card at that read
+- **THEN** the agent reads that the token is no longer valid and gets a new card, never "the person said no"
 
 #### Scenario: the card names the client
 - **WHEN** Claude Code asks to push the branch of project shop
