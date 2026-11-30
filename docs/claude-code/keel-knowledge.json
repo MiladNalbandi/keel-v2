@@ -1,0 +1,27 @@
+[
+  {
+    "title": "keel's Claude Code mod: what it is",
+    "kind": "fact",
+    "text": "A Claude Code mod (a plugin of function hooks, folder clients/claude-code, name `keel`, since keel 0.42.0) that brings keel into the Claude Code session the person already uses. keel starts no CLI and never sees the Claude login: Claude Code does the work, keel adds what it knows (a short brief, its flows and gates) and keeps out the calls that cannot be undone. It talks to keel through the MCP server `keel2 mcp --write`, which the mod starts. It is a client of keel, not a way for keel to manage the agent."
+  },
+  {
+    "title": "keel's Claude Code mod: how to install",
+    "kind": "fact",
+    "text": "keel must run on the computer (`keel2 start`), `keel2` must be on the PATH, and the folder opened in Claude Code must be one of keel's projects (`keel2 add <folder>`); in any other folder the mod says so and judges nothing. At the Claude Code prompt: `/plugin install keel --marketplace MiladNalbandi/keel-v2`. From a shell: `claude plugin install keel --marketplace MiladNalbandi/keel-v2`. (A private fork needs GitHub to know the person: an SSH key, or `gh auth login` then `gh auth setup-git`.) Installing prints that two options are not set; both have defaults. If keel was already added with `claude mcp add keel`, Claude Code uses that server."
+  },
+  {
+    "title": "keel's Claude Code mod: what it shows",
+    "kind": "fact",
+    "text": "Brief: a short text from keel in the system prompt at the session's start (project, rules mode, what keel-gate does, who answers keel's gates); no tool call, fixed for the session so the prompt cache holds. Status line: `keel: shop · Normal · 1 running · ⚑ 2 wait`. Band above the prompt when something waits (its title, Open keel, Hide; a new item is also a toast). keel pane beside the chat: project and rules mode, what waits (a plain gate has an Approve button, the rest links to keel's Inbox), the newest flows, the flow link; it refreshes every 15 seconds. Commands: `/keel` (pane), `/keel status`, `/keel brief`, `/keel refresh`, `/keel start <flow> <request>`. Every judged call is a line in keel's History (Safety & History › History), grouped under \"Claude Code\"."
+  },
+  {
+    "title": "keel-gate in Claude Code: what is refused, what asks",
+    "kind": "rule",
+    "text": "keel-gate judges Bash, Edit, Write, MultiEdit, NotebookEdit, Read, Grep, Glob and LS before each call. T3 (cannot be undone: DROP TABLE, rm -rf of home, terraform destroy, deleting a remote branch…) is refused with keel's reason and the model is told not to try another way. T2 (hard to undo: git push, a deploy) asks the person (Claude Code's yes/no with keel's reason). Safety rules apply too: .env and other secrets, keel's keys, git settings, force push, --no-verify, history rewrite, immutable migrations. Anything else goes on to Claude Code's own permission rules. The model can never answer keel's gates: its calls of keel_approve_gate, keel_answer, keel_edit_gate and keel_reject_with_document are refused; so are `keel_client_view` and `keel_gate_check`, which are for the mod's own code. Outside keel's own flows there is no phase, so a call is judged as in Safety only (phase rules and a flow's rule packs do not apply); keel's flows keep their own rules."
+  },
+  {
+    "title": "keel's Claude Code mod: settings and limits",
+    "kind": "fact",
+    "text": "Settings (Claude Code config, pluginConfigs.keel): `guard` = on (default: keel judges; when keel does not answer within 5 s Claude Code decides and the status line says so), strict (while keel does not answer, changes are refused, reads are not), off (no check); `client` = the name shown in keel's History (default \"Claude Code\"). Limits: needs keel running locally and a folder that is a keel project; the brief is fixed for the session; the pane and band need Claude Code's terminal or desktop surface (a session with no screen of its own still gets the brief, the status text and keel-gate); `/keel start` needs a model for the flow (keel's fake model is refused). Tested against keel 0.42.0 with Claude Code 2.1.327: docs/test-report-claude-code-mod-0.42.0.md; screenshots in docs/claude-code/."
+  }
+]
