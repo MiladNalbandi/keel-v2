@@ -5,6 +5,7 @@ import keel.api.common.Conflict
 import keel.api.connections.ConnectionService
 import keel.api.connections.ModelServerService
 import keel.api.connections.SecretService
+import keel.api.engine.EngineClient
 import keel.api.settings.Model
 import org.springframework.stereotype.Component
 
@@ -21,6 +22,7 @@ class FlowConnections(
     private val connections: ConnectionService,
     private val secrets: SecretService,
     private val servers: ModelServerService,
+    private val engine: EngineClient,
 ) {
     companion object {
         val LABELS = mapOf("claude" to "Anthropic", "codex" to "OpenAI", "copilot" to "GitHub Copilot", "vertex" to "Vertex AI",
@@ -98,13 +100,17 @@ class FlowConnections(
     }
 
     /** An API connection; its model: [model] when it is on it, else the provider's default (a local server: none). */
-    private fun api(provider: String, endpoint: String?, model: Model): Map<String, Any?> {
+    private fun api(provider: String, endpoint0: String?, model: Model): Map<String, Any?> {
+        // a bare `local` is the one server when there is only one (plan 4.6)
+        val endpoint = endpoint0 ?: if (provider == "local") servers.local().endpoints.singleOrNull()?.name else null
         if (provider !in API_PROVIDERS) throw BadRequest("keel has no connection called \"$provider\".",
             "One of: ${API_PROVIDERS.joinToString()}, local:<server> or session:<id>.")
         val base = mapOf("kind" to "api", "provider" to provider) + (endpoint?.let { mapOf("endpoint" to it) } ?: emptyMap())
         val own = if (onConnection(base, model)) model else when (provider) {
             "fake" -> Model("fake", "api", "fake")
-            "local" -> throw BadRequest("The connection ${label(base)} has no model yet.", "Pick one of that server's models.")
+            "local" -> localModel(endpoint ?: "", emptyList())
+                ?: throw BadRequest("The connection ${label(base)} has no model yet: the server lists none, or it does not answer.",
+                    "Start the server, or pick one of its models in Settings › Models & keys.")
             else -> Model(provider, "api", ConnectionService.DEFAULT_MODELS[provider] ?: provider)
         }
         return base + ("model" to modelMap(own))
@@ -136,6 +142,20 @@ class FlowConnections(
         throw Conflict(why, "Set it up in Settings › Models & keys, or pick a connected one: $ok.")
     }
 
+    /**
+     * #267 the model a local server's connection runs (plan 4.2 "the connection's model"): one of [preferred] on that
+     * server, else the first model the server lists in keel's catalog; null when it lists none (it does not answer).
+     */
+    private fun localModel(server: String, preferred: List<Model>, listed: () -> List<String> = ::serverModels): Model? {
+        preferred.firstOrNull { it.provider == "local" && endpointOf(it) == server }?.let { return it }
+        return listed().firstOrNull { it.startsWith("$server/") }?.let { Model("local", "api", it) }
+    }
+
+    /** The local servers' models as keel's catalog lists them ("<server>/<model>"); empty when the engine cannot ask. */
+    private fun serverModels(): List<String> = runCatching {
+        engine.post("/providers/models", mapOf("keys" to servers.catalogKeys())).path("local").path("modes").path("api").map { it.path("id").asText() }
+    }.getOrDefault(emptyList())
+
     /** The keys a flow on this connection gets: its own provider's key or config only (a session: none). */
     fun keys(conn: Map<String, Any?>?): Map<String, String> {
         if (conn == null || conn["kind"] != "api") return emptyMap()
@@ -150,9 +170,14 @@ class FlowConnections(
 
     /** The API connections that are set up now, each with its default model: the targets a person may pick. */
     fun ready(defaultModel: Model? = null): List<Map<String, Any?>> = API_PROVIDERS.filter { it != "fake" }.flatMap { p ->
-        if (p == "local") servers.local().endpoints.mapNotNull { e ->
-            val m = defaultModel?.takeIf { it.provider == "local" && endpointOf(it) == e.name } ?: return@mapNotNull null
-            api("local", e.name, m).let { it + ("label" to label(it)) }
+        if (p == "local") {
+            // #267 every server is a connection of its own; its model: the default when it is on it, else the first one
+            // the server lists (a server that lists none does not answer: not ready, not offered)
+            val listed by lazy { serverModels() }
+            servers.local().takeIf { it.enabled }?.endpoints.orEmpty().mapNotNull { e ->
+                val m = localModel(e.name, listOfNotNull(defaultModel)) { listed } ?: return@mapNotNull null
+                api("local", e.name, m).let { it + ("label" to label(it)) }
+            }
         } else if (connections.isSetUp(p)) listOf(api(p, null, defaultModel ?: Model(p, "api", ConnectionService.DEFAULT_MODELS[p] ?: p)).let { it + ("label" to label(it)) })
         else emptyList()
     }
