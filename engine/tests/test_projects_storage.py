@@ -178,3 +178,47 @@ def test_engine_hook_drops_the_cache(tmp_path, client):
     r = client.post("/projects/storage-changed", json={"id": "shop"})
     assert r.status_code == 200 and r.json() == {"ok": True}
     assert "shop" not in projects._rows
+
+
+# ------------------------------------------------------------------ phase 2: the engine reads keel's files through it
+
+
+def test_project_file_maps_only_keels_own_paths(tmp_path):
+    projects.load(rows(tmp_path, shop="store"))
+    store = projects.store_dir("shop")
+    root = tmp_path / "shop"
+    assert layout.project_file(root, ".keel/specs") == store / "docs" / "specs"
+    assert layout.project_file(root, ".keel/specs/") == store / "docs" / "specs"
+    assert layout.project_file(root, "docs/specs/a.md") == root / "docs" / "specs" / "a.md"
+    assert layout.project_file(root, "CLAUDE.md") == root / "CLAUDE.md"
+    assert layout.project_file(tmp_path / "blog", ".keel/config.yml") == tmp_path / "blog" / ".keel" / "config.yml"
+
+
+def test_a_store_projects_config_and_layout_come_from_the_store(tmp_path):
+    from keel_engine import rules
+
+    projects.load(rows(tmp_path, shop="store"))
+    root = tmp_path / "shop"
+    private = projects.store_dir("shop") / "private"
+    private.mkdir(parents=True)
+    (private / "config.yml").write_text("commands:\n  test: make check\n")
+    (projects.store_dir("shop") / "docs" / "knowledge").mkdir(parents=True)
+    (projects.store_dir("shop") / "docs" / "knowledge" / "stack.md").write_text("# stack\n")
+    cfg = rules.load_config(root)
+    assert cfg["configured"] is True
+    assert cfg["commands"]["test"] == "make check"
+    assert cfg["layout"] == "keel"
+    lay = layout.resolve(root)
+    assert lay.knowledge_file(root, "stack") == ".keel/knowledge/stack.md"
+    assert not (root / ".keel").exists()
+
+
+def test_hide_writes_no_exclude_line_for_a_store_project(tmp_path):
+    import subprocess
+
+    projects.load(rows(tmp_path, shop="store"))
+    root = tmp_path / "shop"
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    assert layout.hide(root) is False
+    exclude = root / ".git" / "info" / "exclude"
+    assert "/.keel" not in (exclude.read_text() if exclude.exists() else "")

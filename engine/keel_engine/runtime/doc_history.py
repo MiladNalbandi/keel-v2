@@ -33,16 +33,16 @@ def kind_of(lay: layout.Layout, rel: str) -> str:
 
 def files(root: str) -> list[str]:
     """keel's files in the project: every *.md in the layout's spec, knowledge and ADR folders, and the runbooks."""
-    r = Path(root)
     lay = layout.resolve(root)
     out: list[str] = []
     # 0.18.64 with the clarify flow's documents (<specs>/clarify): the person edits them while its gate waits
     clarify = [f"{d}/clarify" for d in lay.spec_dirs]
     for d in (*lay.spec_dirs, *clarify, *lay.knowledge_dirs, *lay.adr_dirs):
-        if (r / d).is_dir() and not (r / d).is_symlink():
+        f = layout.project_file(root, d)
+        if f.is_dir() and not f.is_symlink():
             # a symlinked file is skipped: a cloned repo could link a spec to a file outside it
-            out += [f"{d}/{p.name}" for p in sorted((r / d).glob("*.md")) if p.is_file() and not p.is_symlink()]
-    out += [x for x in lay.runbooks if x not in out and not (r / x).is_symlink()]
+            out += [f"{d}/{p.name}" for p in sorted(f.glob("*.md")) if p.is_file() and not p.is_symlink()]
+    out += [x for x in lay.runbooks if x not in out and not layout.project_file(root, x).is_symlink()]
     return out
 
 
@@ -52,7 +52,7 @@ def snapshot(root: str | None) -> dict[str, str]:
     out = {}
     for rel in files(root):
         try:
-            out[rel] = hashlib.sha256((Path(root) / rel).read_bytes()).hexdigest()
+            out[rel] = hashlib.sha256(layout.project_file(root, rel).read_bytes()).hexdigest()
         except OSError:
             continue
     return out
@@ -61,7 +61,7 @@ def snapshot(root: str | None) -> dict[str, str]:
 def sha_of(root: str, rel: str) -> str | None:
     """One file's sha256, None when it is gone."""
     try:
-        return hashlib.sha256((Path(root) / rel).read_bytes()).hexdigest()
+        return hashlib.sha256(layout.project_file(root, rel).read_bytes()).hexdigest()
     except OSError:
         return None
 
@@ -85,7 +85,7 @@ def _masked(text: str) -> tuple[str, bool]:
 def event(root: str, rel: str, sha: str | None, lay: layout.Layout | None = None) -> dict:
     """The data of one `doc.version` (without who: the caller adds by_kind / by_name)."""
     lay = lay or layout.resolve(root)
-    f = Path(root) / rel
+    f = layout.project_file(root, rel)
     if sha is None or not f.is_file():
         return {"path": rel, "kind": kind_of(lay, rel), "sha256": "", "deleted": True, "size": 0}
     raw = f.read_bytes()

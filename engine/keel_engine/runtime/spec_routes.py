@@ -15,6 +15,7 @@ from pathlib import Path
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from .. import layout
 from . import citations, spec_check
 from .service import EngineError
 
@@ -46,8 +47,13 @@ def _file(root: str, rel: str) -> str:
         rel = rel[2:]
     if not rel or rel.startswith("/") or ".." in rel.split("/"):
         raise EngineError(400, f"{rel or 'The path'} is not a path inside the project.", "Give it relative to the project, e.g. docs/specs/orders.md.")
-    p = Path(root) / rel
-    if not p.resolve().is_relative_to(Path(root)) or not p.is_file():
+    try:
+        p = layout.project_file(root, rel)      # keel's own .keel/… files may be in keel's storage (#246)
+    except layout.KeelPathError:
+        raise EngineError(400, f"{rel} is not a path inside the project.") from None
+    # a store file: keel_file has checked that it stays in the store; a project file must stay in the project
+    out = p.is_relative_to(Path(root)) and not p.resolve().is_relative_to(Path(root))
+    if out or not p.is_file():
         raise EngineError(404, f"No file {rel} in the project.")
     if p.stat().st_size > MAX_BYTES:
         raise EngineError(400, f"{rel} is larger than {MAX_BYTES // 1_000_000} MB.")
@@ -67,7 +73,7 @@ async def post_citations_check(body: CitationsBody):
         raise EngineError(400, "Send a path or a text (one of them).")
     if body.path:
         rel = _file(root, body.path)
-        text = (Path(root) / rel).read_text(errors="replace")
+        text = layout.project_file(root, rel).read_text(errors="replace")
     else:
         rel, text = None, body.text or ""
         if len(text) > MAX_BYTES:

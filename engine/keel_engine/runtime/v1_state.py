@@ -18,6 +18,8 @@ import datetime
 import json
 from pathlib import Path
 
+from .. import layout
+
 FILE = ".keel/state.json"
 ARCHIVE = ".keel/archive"
 # a v1 state in one of these phases names no flow that runs: its hooks block nothing
@@ -32,7 +34,7 @@ def _text(v) -> str:
 def read(root: str | Path) -> dict | None:
     """The v1 state file of the project, or None (no file). An unreadable one is still shown (it is still there), as
     {path, flow: "", error}."""
-    p = Path(root) / FILE
+    p = layout.keel_file(root, FILE)
     if not p.is_file():
         return None
     try:
@@ -87,15 +89,15 @@ def close(root: str | Path, today: datetime.date | None = None) -> dict:
     """Archive the v1 state file: .keel/archive/state-<date>.json (-2, -3, … when that name is taken). Nothing is
     deleted. Raises FileNotFoundError when there is no file."""
     root = Path(root)
-    p = root / FILE
+    p = layout.keel_file(root, FILE, write=True)
     info = read(root)
     if info is None:
         raise FileNotFoundError(f"There is no keel v1 state file ({FILE}) in this project.")
     day = (today or datetime.date.today()).isoformat()
-    folder = root / ARCHIVE
+    folder = layout.keel_file(root, ARCHIVE, write=True)
     folder.mkdir(parents=True, exist_ok=True)
     dest, n = folder / f"state-{day}.json", 2
     while dest.exists():
         dest, n = folder / f"state-{day}-{n}.json", n + 1
     p.rename(dest)
-    return {"archived": dest.relative_to(root).as_posix(), "flow": name(info), "was_active": bool(info.get("active"))}
+    return {"archived": f"{ARCHIVE}/{dest.name}", "flow": name(info), "was_active": bool(info.get("active"))}

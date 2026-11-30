@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from .. import layout
 from . import agent_user
 
 # keel's own engine files in a project: written by the engine, never staged or guarded.
@@ -50,7 +51,7 @@ _hooks_on: dict[str, tuple[float, bool]] = {}
 
 def project_hooks(root: str) -> bool:
     """Does the project say `git.hooks: on` (its .keel/config.yml, read again when the file changes)?"""
-    f = Path(root) / ".keel" / "config.yml"
+    f = layout.keel_file(root, ".keel/config.yml")
     try:
         mtime = f.stat().st_mtime
     except OSError:

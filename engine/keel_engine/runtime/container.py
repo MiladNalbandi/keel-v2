@@ -34,7 +34,7 @@ from pathlib import Path
 
 import yaml
 
-from .. import rules
+from .. import layout, rules
 
 # the options of `docker exec`, `docker compose exec` and `docker compose run` that take a value
 VALUE_OPTS = {"-u", "--user", "-w", "--workdir", "-e", "--env", "--index", "--entrypoint", "-v", "--volume", "--name",
@@ -192,7 +192,7 @@ def exec_of(cmd: str | None) -> dict | None:
 
 
 def _commands(root: str) -> dict:
-    if not (Path(root) / ".keel" / "config.yml").is_file():
+    if not layout.keel_file(root, ".keel/config.yml").is_file():
         return {}
     cmds = rules.load_config(root).get("commands") or {}
     return cmds if isinstance(cmds, dict) else {}

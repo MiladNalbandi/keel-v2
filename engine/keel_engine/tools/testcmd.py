@@ -10,7 +10,7 @@ import signal
 import subprocess
 from pathlib import Path
 
-from .. import rules
+from .. import layout, rules
 
 
 def _pytest_key(ac: str) -> str:
@@ -103,7 +103,7 @@ def name_hint(root: str, ac: str) -> str:
 
 def _configured(root: str, ac: str | None, layer: str) -> str | None:
     """The project's own test command from .keel/config.yml (placeholders filled), or None."""
-    if not (Path(root) / ".keel" / "config.yml").is_file():
+    if not layout.keel_file(root, ".keel/config.yml").is_file():
         return None
     cmds = rules.load_config(root).get("commands") or {}
     key = ("web_test_ac" if layer == "WEB" else "api_test_ac") if ac else ("web_test_module" if layer == "WEB" else "api_test_module")
@@ -133,7 +133,7 @@ def part_dir(root: str, part: str) -> str:
 
 def dir_for_key(root: str, key: str | None) -> str:
     """Where the configured command `commands.<key>` runs, relative to the root ("" = the root)."""
-    if not key or not (Path(root) / ".keel" / "config.yml").is_file():
+    if not key or not layout.keel_file(root, ".keel/config.yml").is_file():
         return ""
     return part_dir(root, "frontend" if key in FRONTEND_KEYS else "backend")
 

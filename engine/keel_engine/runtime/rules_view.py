@@ -16,7 +16,6 @@ from __future__ import annotations
 import copy
 import os
 import re
-from pathlib import Path
 from typing import Any
 
 import yaml
@@ -260,7 +259,7 @@ def _opt_in(patch: dict, raw: dict) -> dict:
 def set_config(root: str, patch: dict) -> dict:
     """Merge `patch` into the owned blocks of .keel/config.yml and write only those blocks back; other lines stay."""
     _check_patch(patch)
-    f = Path(root) / CONFIG
+    f = layout.keel_file(root, CONFIG, write=True)
     if not f.is_file():
         raise RulesError(409, "This project has no .keel/config.yml yet. Run keel init (Flow page) first; rule packs "
                               "work without it.")
@@ -340,7 +339,7 @@ def save_pack(root: str, text: str, replace: str | None = None, source: str | No
         raise RulesError(422, f"The rule pack {pack['id']} {why}.", [why])
     if source is not None and source not in packs_mod.SOURCES:
         raise RulesError(400, f"source is one of {', '.join(packs_mod.SOURCES)}.")
-    d = packs_mod.folder(root)
+    d = packs_mod.folder(root, write=True)
     target = d / f"{pack['id']}.yaml"
     if target.exists() and replace != pack["id"]:
         raise RulesError(409, f"This project already has a rule pack {pack['id']}. Edit it, or give the new one another id.")
@@ -419,7 +418,7 @@ def remove_pack(root: str, pack_id: str) -> None:
     if not packs_mod.ID.match(pack_id or ""):
         raise RulesError(400, "Not a rule pack id.")
     gone = False
-    for f in (packs_mod.folder(root) / f"{pack_id}.yaml", packs_mod.folder(root) / f"{pack_id}.yml"):
+    for f in (packs_mod.folder(root, write=True) / f"{pack_id}.yaml", packs_mod.folder(root, write=True) / f"{pack_id}.yml"):
         if f.is_file():
             f.unlink()
             gone = True

@@ -245,7 +245,8 @@ def _wants_map(root: str, cfg: dict) -> bool:
     if how in ("never", "no", "false"):
         return False
     lay = layout.resolve(root)
-    return not any((Path(root) / d).is_dir() and any((Path(root) / d).glob("*.md")) for d in lay.knowledge_dirs)
+    return not any(layout.project_file(root, d).is_dir() and any(layout.project_file(root, d).glob("*.md"))
+                   for d in lay.knowledge_dirs)
 
 
 def _scope_text(a: ActionInput, run: dict) -> str:

@@ -56,12 +56,12 @@ def source(root: str, name: str) -> tuple[str, Path]:
     one of keel's worktrees a section git ignores there (a branch's .gitignore with .keel/) is not checked out, and
     `keel memory check` said all the sections were missing; then the project folder's file is the one."""
     rel = layout.resolve(root).knowledge_file(root, name)
-    f = Path(root) / rel
+    f = layout.project_file(root, rel)
     main = None if f.is_file() else project_folder(root)
     if main:
         mrel = layout.resolve(main).knowledge_file(main, name)
-        if (Path(main) / mrel).is_file():
-            return mrel, Path(main) / mrel
+        if layout.project_file(main, mrel).is_file():
+            return mrel, layout.project_file(main, mrel)
     return rel, f
 
 
@@ -172,7 +172,7 @@ def enabled(root: str, cfg: dict | None = None) -> bool:
 def set_build(root: str, on: bool) -> bool:
     """Writes `knowledge.build` into .keel/config.yml (only that block; the other lines stay). False when the project
     has no config yet (nothing is created) or it already says so."""
-    f = Path(root) / ".keel" / "config.yml"
+    f = layout.keel_file(root, ".keel/config.yml")
     if not f.is_file():
         return False
     from . import rules_view

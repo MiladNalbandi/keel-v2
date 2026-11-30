@@ -22,7 +22,7 @@ import shutil
 from pathlib import Path
 
 from .. import config as engine_config
-from .. import rules
+from .. import layout, rules
 from ..tools import git
 from . import db, lenses
 
@@ -544,8 +544,14 @@ def e2e_coverage(root: str, c: dict) -> str | None:
 
 # ------------------------------------------------------------------ report
 
-def report_dir(root: str, run: str) -> Path:
-    return Path(root) / settings(root)["report_dir"] / run
+def report_dir(root: str, run: str, write: bool = False) -> Path:
+    return _report_dir(root, run, write)[0]
+
+
+def _report_dir(root: str, run: str, write: bool = False) -> tuple[Path, Path]:
+    """The run's report folder: (where it really is, the path relative to the project the run's record shows)."""
+    rel = Path(settings(root)["report_dir"]) / run
+    return layout.project_file(root, rel.as_posix(), write), rel
 
 
 def _where(c: dict) -> str:
@@ -703,10 +709,10 @@ def render(project: str, root: str, run_id: str) -> str:
 
 
 def write_candidates_page(project: str, root: str, run_id: str) -> str:
-    d = report_dir(root, run_id)
+    d, shown = _report_dir(root, run_id, write=True)
     d.mkdir(parents=True, exist_ok=True)
     (d / "candidates.md").write_text(render_candidates(project, root, run_id))
-    rel = str((d / "candidates.md").relative_to(root))
+    rel = str(shown / "candidates.md")
     update_run(project, run_id, candidates_report=rel)
     return rel
 
@@ -727,7 +733,7 @@ def write_report(project: str, root: str, run_id: str) -> tuple[str | None, str]
         if c["status"] == "proven":
             spec = e2e_coverage(root, c)
             update_candidate(project, run_id, c["id"], needs_e2e=drivable and not spec, e2e_spec=spec)
-    d = report_dir(root, run_id)
+    d, shown = _report_dir(root, run_id, write=True)
     if (d / "repro").is_dir():
         shutil.rmtree(d / "repro")
     recs = recipes(project, run_id)
@@ -736,7 +742,7 @@ def write_report(project: str, root: str, run_id: str) -> tuple[str | None, str]
         (d / "repro" / rec["file"]).write_text(rec["body"] if rec["body"].endswith("\n") else rec["body"] + "\n")
     d.mkdir(parents=True, exist_ok=True)
     (d / "report.md").write_text(render(project, root, run_id))
-    rel = str((d / "report.md").relative_to(root))
+    rel = str(shown / "report.md")
     update_run(project, run_id, report=rel)
     c = counts(candidates(project, run_id))
     return rel, f"wrote {rel} and {len(recs)} recipe(s): {c['proven']} proven, {c['unproven']} suspected, {c['false']} rejected"
@@ -951,7 +957,7 @@ def run_view(project: str, run_id: str) -> dict | None:
     out = {**summary(project, run), "swept": run.get("swept"), "gates": run.get("gates"), "stack": run.get("stack"),
            "candidates": cands, "groups": groups(project, run_id), "report_markdown": None, "candidates_markdown": None}
     for key, rel in (("report_markdown", run.get("report")), ("candidates_markdown", run.get("candidates_report"))):
-        f = Path(run.get("root") or "") / rel if rel and run.get("root") else None
+        f = layout.project_file(run["root"], rel) if rel and run.get("root") else None
         if f and f.is_file():
             out[key] = f.read_text(errors="replace")
     return out

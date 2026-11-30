@@ -209,7 +209,13 @@ class FindingsMixin:
         return secs
 
     def _acs_from(self, results, started: float | None = None, known: str | None = None) -> tuple[list[dict], str | None]:
-        from pathlib import Path
+        from .. import layout
+
+        def real(rel: str):
+            try:
+                return layout.project_file(root, rel)
+            except layout.KeelPathError:      # a path an agent named that is not one of keel's (.keel/./x): as before
+                return root / rel
 
         for res, _m, tb in results:
             if res.data.get("acs"):
@@ -225,11 +231,11 @@ class FindingsMixin:
             # never dirty: the spec its answer names, the one the flow already knows, and the spec folder's files
             # changed since the step started.
             files += self._specs_named(res.text) + ([known] if known else []) + self._specs_since(started)
-            files = [f for f in dict.fromkeys(files) if (root / f).is_file()]
+            files = [f for f in dict.fromkeys(files) if real(f).is_file()]
             spec = files[0] if files else None
             seen = seen or spec
             for rel in files:
-                acs = prompts.parse_acs((root / rel).read_text(errors="replace"))
+                acs = prompts.parse_acs(real(rel).read_text(errors="replace"))
                 if acs:
                     return acs, rel
             acs = prompts.parse_acs(res.text)
@@ -261,10 +267,11 @@ class FindingsMixin:
         """The spec folders' .md files changed since the step started (git-ignored ones too), newest first."""
         if started is None:
             return []
-        root = Path(self.ctx.root)
+        from .. import layout
+
         found = []
         for d in self._spec_dirs():
-            folder = root / d
+            folder = layout.project_file(self.ctx.root, d)
             if not folder.is_dir():
                 continue
             for p in folder.rglob("*.md"):
@@ -273,7 +280,7 @@ class FindingsMixin:
                 except OSError:
                     continue
                 if mtime >= started - 1:        # file systems keep mtimes to the second
-                    found.append((mtime, p.relative_to(root).as_posix()))
+                    found.append((mtime, (Path(d) / p.relative_to(folder)).as_posix()))
         return [rel for _t, rel in sorted(found, reverse=True)]
 
     def _action_input(self, state: FlowState, ac: dict | None, item: dict | None = None) -> ActionInput:

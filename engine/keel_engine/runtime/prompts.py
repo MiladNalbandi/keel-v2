@@ -126,7 +126,7 @@ def task_prompt(*, agent: str, phase: str, step_name: str, title: str, root: str
     from . import knowledge as knowledge_mod
 
     notes_on = knowledge_mod.enabled(root)
-    kdir = next((d for d in lay.knowledge_dirs if (Path(root) / d).is_dir()), None) if notes_on else None
+    kdir = next((d for d in lay.knowledge_dirs if layout.project_file(root, d).is_dir()), None) if notes_on else None
     if knowledge is not None and agent != "librarian" and not section:
         # The agent's own knowledge setting (agent_knowledge.py): the sections it was given, the graph, its memory.
         block = agent_knowledge.prompt_block(root, knowledge, graph)
@@ -339,11 +339,13 @@ def spec_folders(root: str | Path, specs: str | None = None) -> list[str]:
 def _spec_numbers(root: str | Path, specs: str | None = None, skip: str | None = None) -> dict[int, list[str]]:
     """{number: [the specs with it]} over every spec folder (spec_folders), files and folders named NNN-…; `skip` is a
     spec's own path."""
+    from .. import layout
+
     used: dict[int, list[str]] = {}
     for d in spec_folders(root, specs):
         try:
-            names = sorted(p.name for p in (Path(root) / d).iterdir())
-        except OSError:
+            names = sorted(p.name for p in layout.project_file(root, d).iterdir())
+        except (OSError, layout.KeelPathError):
             continue
         for name in names:
             rel = f"{d.rstrip('/')}/{name}"
@@ -366,7 +368,9 @@ def renumber_spec(root: str | Path, rel: str | None) -> str | None:
     clashed. Only a file right in a spec folder is renamed."""
     if not rel:
         return rel
-    p = Path(root) / rel
+    from .. import layout
+
+    p = layout.project_file(root, rel, write=True)
     m = _SPEC_NO.match(p.name)
     folder = Path(rel).parent.as_posix()
     if not m or not p.is_file() or folder not in spec_folders(root):
