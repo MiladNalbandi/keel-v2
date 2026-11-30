@@ -36,7 +36,9 @@ class ToEngine:
             self.starts.append(body)
             return httpx.Response(200, json={"thread_id": "t-9", "status": "running", "workflow_id": body["workflow_id"]})
         if path.startswith("/api/sessions"):
-            r = self.client.request(req.method, path[len("/api"):], params=dict(req.url.params), json=body)
+            # as api-py's engine_parts: the caller's headers go on, its credentials do not (#267 X-Keel-Session does)
+            fwd = {k: v for k, v in req.headers.items() if k.lower() == "x-keel-session"}
+            r = self.client.request(req.method, path[len("/api"):], params=dict(req.url.params), json=body, headers=fwd)
             return httpx.Response(r.status_code, content=r.content, headers={"content-type": "application/json"})
         return httpx.Response(404, json={"error": f"no route {path}"})
 
