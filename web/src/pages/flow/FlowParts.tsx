@@ -160,6 +160,14 @@ export function FlowBar({ thread, workflow, estimate, started, onStart, onJump, 
             const b = (readOnly ? branch : project?.branch) ?? "—";
             return <span>branch <span className="mono fl-branch" title={b}>{b}</span></span>;
           })()}
+          {/* #267 the one connection every step of this flow runs on */}
+          {thread.connection?.label && (
+            <span data-testid="runs-on" title={thread.connection.kind === "legacy" ? "This flow started before keel ran each flow on one connection: each agent used its own model."
+              : "Every step of this flow runs on this connection and nowhere else. If it is not connected, the flow waits and asks you."}>
+              runs on <b>{thread.connection.label}</b>
+              {thread.connection.switch?.step && <span className="sub"> (step {thread.connection.switch.step} on {thread.connection.switch.to?.label ?? thread.connection.switch.label ?? "an API connection"}{thread.connection.switch.by ? `, ${thread.connection.switch.by} chose it` : ""})</span>}
+            </span>
+          )}
           <CopyId id={thread.thread_id} />
           <RulesChip mode={thread.rules_mode} />
           {chips.map((c) => <c.component key={c.id} pid={thread.project_id} thread={thread} readOnly={!!readOnly} />)}

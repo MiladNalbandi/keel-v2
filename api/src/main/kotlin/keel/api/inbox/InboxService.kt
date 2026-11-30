@@ -63,6 +63,19 @@ data class InboxItem(
      *  permissions, needed plugins); left out of the JSON when there is none. */
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val payload: JsonNode? = null,
+    /** #267 a question about the flow's connection: the one-time id of this visit (send it back as payload.wait), the
+     *  choices only a person makes (switch, move), the API connections it offers ({name, label}), the bound session's
+     *  id and the flow's connection in words. Left out when the question has none. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val wait: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val personChoices: List<String>? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val targets: JsonNode? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val session: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val connection: String? = null,
 )
 
 data class InboxPermission(val id: String, val session: String, val command: String, val path: String?)
@@ -243,6 +256,11 @@ class InboxService(
             id = w.get("id")?.asText(),
             phase = state.get("phase")?.asText(), ac = state.get("ac")?.takeIf { !it.isNull }?.asText(),
             runMode = state.get("run_mode")?.asText(), autoApproved = auto.size, lastAuto = auto.lastOrNull(), since = since,
+            wait = w.get("wait")?.takeIf { it.isTextual }?.asText(),
+            personChoices = w.get("person_choices")?.takeIf { it.isArray && it.size() > 0 }?.map { it.asText() },
+            targets = w.get("targets")?.takeIf { it.isArray },
+            session = w.get("session")?.takeIf { it.isTextual }?.asText(),
+            connection = (w.get("connection") ?: state.get("connection")?.get("label"))?.takeIf { it.isTextual }?.asText(),
         )
     }
 

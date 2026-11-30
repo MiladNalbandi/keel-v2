@@ -14,7 +14,7 @@ export function eventLine(ev: EngineEvent): { k: string; text: string } {
     case "helper.started":
     case "code.started": return { k: "agent", text: `▶ ${str(d.name) || "code step"} (keel runs it, no model)` };
     case "code.finished": return { k: "agent", text: `${str(d.status) === "failed" ? "✗" : "✓"} code step ${str(d.status)}` };
-    case "agent.started": return { k: "agent", text: `${str(d.agent)} start${d.model ? " · " + str(d.provider) + " " + str(d.model) : ""}${d.ac ? " · " + str(d.ac) : ""}` };
+    case "agent.started": return { k: "agent", text: `${str(d.agent)} start${d.model ? " · " + providerWords(d.connection ? str(d.provider) : "", str(d.provider)) + " " + str(d.model) : ""}${d.ac ? " · " + str(d.ac) : ""}${connectionWords(d)}` };
     case "helper.finished":
     case "agent.finished": return { k: "agent", text: `${str(d.agent) || "agent"} stop · ${str(d.status)}${d.result && typeof d.result === "string" ? " · " + d.result : ""}` };
     case "agent.step": return { k: str(d.kind) || "step", text: str(d.text).slice(0, 140) };
@@ -35,4 +35,18 @@ export function eventLine(ev: EngineEvent): { k: string; text: string } {
     case "thread.failed": return { k: "flow", text: `flow failed${d.error ? ": " + str(d.error) : ""}` };
     default: return { k: "event", text: ev.type };
   }
+}
+
+/** #267 the provider in words on a flow that runs on one connection ("Anthropic"); an older event keeps its id */
+const PROVIDERS: Record<string, string> = { claude: "Anthropic", codex: "OpenAI", copilot: "GitHub Copilot", vertex: "Vertex AI", local: "Local", fake: "Fake model" };
+function providerWords(p: string, raw: string): string {
+  return p ? PROVIDERS[p] ?? p : raw;
+}
+
+/** #267 what an agent.started says about its connection: a person's switch for this step, or the agent's own model that
+ *  the flow's connection replaced */
+function connectionWords(d: Record<string, unknown>): string {
+  if (d.switched_to) return ` · on ${str(d.switched_to)} (${str(d.switched_by) || "a person"} chose it; this flow runs on ${str(d.connection)})`;
+  if (d.pinned_from) return ` (its own model ${str(d.pinned_from)} is on another connection)`;
+  return "";
 }

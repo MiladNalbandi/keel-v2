@@ -1078,6 +1078,22 @@ class FlowService(
         return state
     }
 
+    /**
+     * #267 the Start drawer's "Run with": the connection a flow of this project gets when none is picked (the project
+     * default's provider) and whether it is set up, the API connections set up now (each with the model it runs), and
+     * each enabled agent's own model (the drawer counts the ones on another connection).
+     */
+    fun connectionsFor(pid: String): Map<String, Any?> {
+        projects.require(pid)
+        val s = settings.effective(pid)
+        val default = conns.resolve(null, null, s.defaultModel, null)
+        return mapOf(
+            "default" to default + ("name" to FlowConnections.name(default)) + ("not_ready" to conns.notReady(default)),
+            "ready" to conns.ready(s.defaultModel).map { it + ("name" to FlowConnections.name(it)) },
+            "agents" to agents.list(pid).filter { it.enabled }.map { mapOf("agent" to it.id, "provider" to it.model.provider, "model" to it.model.model) },
+        )
+    }
+
     /** The project folder's flow: the one that runs or waits there, else the last one (flows in worktrees: flowOf, board). */
     fun flow(pid: String): FlowView {
         projects.require(pid)

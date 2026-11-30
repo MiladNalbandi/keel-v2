@@ -72,6 +72,10 @@ data class ThreadModelBody(val agent: String? = null, val step: String? = null, 
 @RequestMapping("/api")
 class FlowController(private val flows: FlowService) {
 
+    /** #267 the connections a flow of this project may run on (the Start drawer's Run with). */
+    @GetMapping("/projects/{pid}/flow-connections")
+    fun connections(@PathVariable pid: String): Map<String, Any?> = flows.connectionsFor(pid)
+
     @GetMapping("/projects/{pid}/flow")
     fun flow(@PathVariable pid: String): FlowView = flows.flow(pid)
 
