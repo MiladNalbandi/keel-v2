@@ -4249,7 +4249,7 @@ GET  /api/plugins/cluster/contexts             -> ... own_kubeconfig, contexts[]
   keel.test.tsx` (`claude plugin test clients/claude-code`; not on CI: it needs the claude CLI).
 
 
-## #246 phase 1: a project's storage mode
+## 0.43.0 (#246 phase 1): a project's storage mode
 
 Where a project keeps keel's files, stored once in the api (`projects.storage`, migration V30) and never guessed from
 the disk. Plan: `docs/plans/no-keel-folder.md`. Phase 1 changes nothing for users: every project is `legacy`.
