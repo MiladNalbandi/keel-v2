@@ -38,5 +38,5 @@ def test_claude_codes_acting_tool_asks_in_the_inbox_and_reads_the_answer_once(cl
     listed = client.get("/approvals?project=demo").json()
     assert [x["id"] for x in listed] == [q["id"]]                   # the Inbox shows it like KeelBot's commands
     assert client.post(f"/approvals/{q['id']}", json={"decision": "always"}).status_code == 200   # once, no grant
-    assert client.get(f"/plugins/ask/{q['id']}").json() == {"id": q["id"], "decision": "allow", "why": ""}
+    assert client.get(f"/plugins/ask/{q['id']}").json() == {"id": q["id"], "decision": "allow", "why": "", "status": "approved"}
     assert client.get(f"/plugins/ask/{q['id']}").status_code == 404     # read once
