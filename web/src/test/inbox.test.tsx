@@ -6,7 +6,7 @@ import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { App } from "../App";
 import { RunModeSwitch } from "../components/RunMode";
-import type { InboxItem, InboxView } from "../inboxApi";
+import { mcpClients, type InboxItem, type InboxView } from "../inboxApi";
 import { registerSlot } from "../sdk/registry";
 import { SLOTS, type InboxCardItem, type InboxCardProps } from "../sdk/slots";
 import { AppProvider } from "../state";
@@ -282,7 +282,7 @@ describe("KeelBot's commands in the Inbox", () => {
     const user = userEvent.setup();
     const state = inboxServer([permissionItem(), permissionItem({ id: "q_8", thread_id: "mcp", flow: "Claude Code: push?",
       title: "Claude Code: push the branch?", detail: "push the branch", since: ago(10),
-      permission: { id: "q_8", session: "mcp", command: "push the branch", path: null } })]);
+      permission: { id: "q_8", session: "mcp", command: "push the branch", path: null, clients: ["Claude Code"] } })]);
     decideServer(state);
     await openInbox();
     const keelbot = await screen.findByRole("article", { name: "KeelBot asks to run a command" });
@@ -294,7 +294,17 @@ describe("KeelBot's commands in the Inbox", () => {
     expect(within(claude).queryByRole("button", { name: "Always for this command" })).toBeNull();
     await user.click(within(claude).getByRole("button", { name: "Allow" }));
     await waitFor(() => expect(calls("POST", "/api/approvals/q_8/decide")[0]?.body).toEqual({ decision: "once", why: "" }));
-    expect(await screen.findByText("Allowed: Claude Code runs it now.")).toBeInTheDocument();
+    expect(await screen.findByText("Allowed once: Claude Code runs it at its next call.")).toBeInTheDocument();
+  });
+
+  it("#226 an MCP card names every client that asked it", async () => {
+    inboxServer([permissionItem({ id: "q_9", thread_id: "mcp", flow: "x", title: "Claude Code and opencode want to push the branch (project shop)",
+      detail: "git push feat/x", since: ago(5),
+      permission: { id: "q_9", session: "mcp", command: "git push feat/x", path: null, clients: ["Claude Code", "opencode", "Claude Code"] } })]);
+    await openInbox();
+    const card = await screen.findByRole("article", { name: "Claude Code and opencode want to push the branch (project shop)" });
+    expect(within(card).getByText(/Claude Code and opencode \(keel MCP\)/)).toBeInTheDocument();
+    expect(mcpClients([])).toBe("An MCP client");
   });
 
   const stackItem = (over: Partial<InboxItem> = {}): InboxItem => ({

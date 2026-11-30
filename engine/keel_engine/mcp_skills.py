@@ -138,6 +138,54 @@ def import_url(api: KeelApi, url: str, agents: list[str] | None = None, project:
     return _saved(api, p["id"], s, agents, f"from {url}")
 
 
+def import_precheck(_api: KeelApi, url: str, *_a, **_kw) -> str | None:
+    """#222 a link keel cannot fetch from (no https/http, no host, a host that does not resolve, a local or private
+    address: the api's HttpFetch refuses those): keel says so before it asks anyone."""
+    return bad_host(url)
+
+
+def bad_host(url: str) -> str | None:
+    import ipaddress
+    import socket
+    from urllib.parse import urlsplit
+
+    try:
+        u = urlsplit((url or "").strip())
+        host = u.hostname
+    except ValueError:
+        return "that is not a valid link."
+    if u.scheme not in ("https", "http"):
+        return "give a link to a SKILL.md (https://…, its raw file)."
+    if not host:
+        return "the link has no host."
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+            return f"keel does not fetch from {host} (a local address)."
+        try:
+            socket.getaddrinfo(host, None)
+        except (socket.gaierror, UnicodeError):
+            return f"the host {host} is not known (no such name)."
+        return None
+    if not ip.is_global:
+        return f"keel does not fetch from {host} (a local or private address)."
+    return None
+
+
+def market_precheck(api: KeelApi, name: str, *_a, kind: str = "skill", **_kw) -> str | None:
+    """#222 a name no catalog lists (and keel's own library has not): keel says so before it asks anyone. When the
+    catalogs cannot be read, keel cannot tell: it asks as before."""
+    if not PACK_NAME.match(name or ""):
+        return f"'{name}' is not a {kind} name (a-z, 0-9 and '-')."
+    body = api.get(f"/marketplace/{kind}s", q=name) or {}
+    if body.get("catalog_error"):
+        return None
+    if any(h.get("name") == name for h in (body.get(f"{kind}s") or []) + (body.get("builtin") or [])):
+        return None
+    return f"no {kind} called {name} in the marketplace's catalogs (keel_marketplace_search finds them)."
+
+
 def market_install(api: KeelApi, name: str, version: str | None = None, agents: list[str] | None = None,
                    replace: bool = False, project: str | None = None) -> str:
     if not PACK_NAME.match(name or ""):

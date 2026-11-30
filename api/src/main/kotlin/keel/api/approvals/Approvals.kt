@@ -14,6 +14,8 @@ import keel.api.events.EngineEventHandler
 import keel.api.events.EventHub
 import keel.api.events.str
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.boot.context.event.ApplicationReadyEvent
+import org.springframework.context.event.EventListener
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Component
@@ -39,6 +41,10 @@ data class Approval(
     val createdAt: String,
     val decidedAt: String?,
     val decidedBy: String?,
+    /** #221 keel2 mcp's cards: the call's key, and when / by which client the person's allow was used (once). */
+    val askKey: String? = null,
+    val usedAt: String? = null,
+    val usedBy: String? = null,
 )
 
 /** The person's answer: for the engine's questions once | always | deny; for the api's own, its kind's decisions. */
@@ -132,12 +138,94 @@ class ApprovalService(
     private fun insert(id: String, pid: String, d: Map<String, Any?>, at: String?) {
         val source = d.str("source") ?: "engine"
         jdbc.update(
-            """INSERT OR IGNORE INTO approvals(id, project_id, kind, source, title, detail, payload_json, status, requested_by, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)""",
+            """INSERT OR IGNORE INTO approvals(id, project_id, kind, source, title, detail, payload_json, status, requested_by, created_at, ask_key)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?)""",
             id, pid, d.str("kind") ?: "command", source, d.str("title") ?: "", d.str("command") ?: d.str("detail") ?: "",
-            Json.write(d), d.str("session") ?: source, d.str("at") ?: at ?: Time.now(),
+            Json.write(d - "reused"), d.str("session") ?: source, d.str("at") ?: at ?: Time.now(), d.str("key"),
         )
     }
+
+    /** At start: the engine keeps its questions in memory, so the rows of the ones it lost (keel restarted) close. */
+    @EventListener(ApplicationReadyEvent::class)
+    fun syncAtStart() {
+        runCatching { sync() }
+    }
+
+    // ---- #221 keel2 mcp's confirmation cards (docs/plans/mcp-fewer-oks.md 3.1) ----------------------------------
+
+    /**
+     * keel2 mcp's question as the engine answered it: its row is there at once (the approval.asked event may come a
+     * moment later), and a reused card gets its new title and clients ("asked by Claude Code and opencode").
+     */
+    fun track(q: JsonNode) {
+        val d: Map<String, Any?> = mapper.convertValue(q, MAP)
+        val id = d.str("id") ?: return
+        val pid = d.str("project") ?: return
+        insert(id, pid, d, null)
+        if (q.path("reused").asBoolean(false)) {
+            val n = jdbc.update("UPDATE approvals SET title = ?, payload_json = ? WHERE id = ? AND status = ?",
+                d.str("title") ?: "", Json.write(d - "reused"), id, WAITING)
+            if (n > 0) changed(pid)
+        }
+    }
+
+    /**
+     * The card of this call (project and key) the person answered in the last [MCP_ANSWER_TTL_S]: a no (a repeat
+     * gets it again, no new card), or an allow nobody used yet (it runs after [take]). A used row, or an older one,
+     * does not fit: the next call asks again. Only MCP rows (source mcp).
+     */
+    fun answeredByKey(pid: String, key: String): JsonNode? {
+        expireUnused()
+        val a = rows(
+            "project_id = ? AND ask_key = ? AND source = ? AND decided_at > ? AND " +
+                "(status = ? OR (status = ? AND used_at IS NULL))",
+            listOf(pid, key, MCP_SOURCE, cutoff(), DENIED, APPROVED), "decided_at DESC, id DESC LIMIT 1",
+        ).firstOrNull() ?: return null
+        return mapper.valueToTree(mapOf(
+            "id" to a.id, "answered" to true, "status" to a.status, "decision" to if (a.status == APPROVED) "allow" else "deny",
+            "why" to (a.why ?: ""), "decided_at" to a.decidedAt,
+        ))
+    }
+
+    /**
+     * Single use of the person's allow: true once, for an approved MCP row answered in the last [MCP_ANSWER_TTL_S]
+     * and not used yet (one atomic UPDATE, so two agents racing get one true). A plain read ([asked]) never takes it.
+     */
+    fun take(id: String, client: String?): JsonNode {
+        val n = jdbc.update(
+            "UPDATE approvals SET used_at = ?, used_by = ? WHERE id = ? AND source = ? AND status = ? AND used_at IS NULL AND decided_at > ?",
+            Time.now(), client?.trim()?.take(100)?.ifBlank { null } ?: "an MCP client", id, MCP_SOURCE, APPROVED, cutoff(),
+        )
+        if (n == 1) return mapper.valueToTree(mapOf("id" to id, "taken" to true))
+        val a = find(id)?.takeIf { it.source == MCP_SOURCE } ?: throw NotFound("keel knows no such question.")
+        return mapper.valueToTree(mapOf("id" to id, "taken" to false, "status" to a.status, "used_at" to a.usedAt, "used_by" to a.usedBy))
+    }
+
+    /** keel2 mcp ended: its waiting MCP card closes in the engine, unless another MCP server asked it too. */
+    fun closeMcp(id: String, asker: String?): JsonNode {
+        val a = find(id)?.takeIf { it.source == MCP_SOURCE } ?: throw NotFound("keel knows no such question.")
+        if (a.status != WAITING) return mapper.valueToTree(mapOf("id" to id, "closed" to false))
+        val r = try {
+            engine.post("/plugins/ask/$id/close", mapOf("asker" to asker))
+        } catch (e: ApiException) {
+            if (e.status != HttpStatus.NOT_FOUND) throw e
+            null
+        }
+        val closed = r?.path("closed")?.asBoolean(false) ?: false
+        if (closed) close(id, "Every MCP server that asked this ended, so the question ended unanswered.")
+        if (closed) changed(a.projectId)
+        return mapper.valueToTree(mapOf("id" to id, "closed" to closed))
+    }
+
+    /** An allow nobody used ends [MCP_ANSWER_TTL_S] after the answer: status expired (the next call asks again). */
+    private fun expireUnused() {
+        jdbc.update(
+            "UPDATE approvals SET status = 'expired', why = ? WHERE source = ? AND status = ? AND used_at IS NULL AND decided_at <= ?",
+            "Nobody used this OK in 10 minutes, so it ended.", MCP_SOURCE, APPROVED, cutoff(),
+        )
+    }
+
+    private fun cutoff(): String = Time.iso(System.currentTimeMillis() - MCP_ANSWER_TTL_S * 1000)
 
     private fun close(id: String, why: String) {
         jdbc.update("UPDATE approvals SET status = ?, why = ?, decided_at = ?, decided_by = 'keel' WHERE id = ? AND status = ?",
@@ -211,11 +299,15 @@ class ApprovalService(
         ) ?: 0
     }
 
-    /** keel2 mcp polls its question: {waiting: true} until the person answers, then {decision: allow | deny, why}. */
+    /**
+     * keel2 mcp polls its question: {waiting: true} until the person answers, then {decision: allow | deny, why,
+     * status, used_at}. #221 `status` tells a person's no (denied) from a card that ended (expired, closed).
+     */
     fun asked(id: String): JsonNode {
         val a = find(id)
         if (a != null && a.status != WAITING) {
-            return mapper.valueToTree(mapOf("id" to id, "decision" to if (a.status == APPROVED) "allow" else "deny", "why" to (a.why ?: "")))
+            return mapper.valueToTree(mapOf("id" to id, "decision" to if (a.status == APPROVED) "allow" else "deny", "why" to (a.why ?: ""),
+                "status" to a.status, "used_at" to a.usedAt, "used_by" to a.usedBy))
         }
         if (a != null && !engineOwned(a)) return mapper.valueToTree(mapOf("id" to id, "waiting" to true))
         return engine.get("/approvals/$id")       // the engine's, still waiting there (or answered a moment ago)
@@ -269,6 +361,7 @@ class ApprovalService(
         payload = rs.getString(7)?.let { runCatching { mapper.readTree(it) }.getOrNull() },
         status = rs.getString(8), decision = rs.getString(9), why = rs.getString(10), requestedBy = rs.getString(11),
         createdAt = rs.getString(12), decidedAt = rs.getString(13), decidedBy = rs.getString(14),
+        askKey = rs.getString(15), usedAt = rs.getString(16), usedBy = rs.getString(17),
     )
 
     companion object {
@@ -280,8 +373,13 @@ class ApprovalService(
         val ENGINE_DECISIONS = listOf("once", "always", "deny")
         const val GONE = "That question was answered already, or its command ended"
         const val SYNC_MARGIN_S = 30L
+        /** keel2 mcp's questions (engine approvals.ask_person). */
+        const val MCP_SOURCE = "mcp"
+        /** #221 how long a person's answer to an MCP card holds (mcp_confirm.INBOX_TTL). */
+        const val MCP_ANSWER_TTL_S = 600L
         private const val COLS =
-            "id, project_id, kind, source, title, detail, payload_json, status, decision, why, requested_by, created_at, decided_at, decided_by"
+            "id, project_id, kind, source, title, detail, payload_json, status, decision, why, requested_by, created_at, decided_at, decided_by, " +
+                "ask_key, used_at, used_by"
         private val ANSWER_FIELDS = setOf("decision", "why", "status", "by")
         private val MAP = object : TypeReference<Map<String, Any?>>() {}
     }

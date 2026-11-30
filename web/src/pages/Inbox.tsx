@@ -25,7 +25,7 @@ import { ApprovalCard } from "../components/ApprovalCard";
 import { ErrorBox, Loading, PageHead, Pill, Since, Ticks } from "../components/ui";
 import { Key } from "../components/Key";
 import { isTyping, modalOpen } from "../keys";
-import { inboxApi, type InboxAnswer, type InboxItem } from "../inboxApi";
+import { inboxApi, mcpClients, type InboxAnswer, type InboxItem } from "../inboxApi";
 import { useHasPage, useSlot } from "../sdk/registry";
 import { SLOTS, type InboxCardItem, type InboxFill, type InboxNoteItem } from "../sdk/slots";
 import { queryValue } from "../routes";
@@ -111,7 +111,8 @@ function PermissionInboxCard({ it, onDone }: { it: InboxItem; onDone: (msg: stri
   const hid = `inbox-perm-${q.id}`;
   // v0.10.0: Claude Code's acting tool (keel2 mcp --write) asks here too, with no KeelBot chat behind it
   const mcp = q.session === "mcp";
-  const who = mcp ? "Claude Code" : "KeelBot";
+  // #226 the card names the MCP client(s) that asked ("Claude Code and opencode"), not always "Claude Code"
+  const who = mcp ? mcpClients(q.clients) : "KeelBot";
   // KeelBot's chat is a column of the Code page, or its own page: "Open KeelBot" only when this keel has one (step 6)
   const code = useHasPage("repo");
   const keelbot = useHasPage("helper");
@@ -121,7 +122,8 @@ function PermissionInboxCard({ it, onDone }: { it: InboxItem; onDone: (msg: stri
     setErr(null);
     try {
       await inboxApi.decide(q.id, decision, why.trim());
-      await onDone(decision === "deny" ? `Refused: ${who} will not run it.` : `Allowed: ${who} runs it now.`);
+      await onDone(decision === "deny" ? `Refused: ${who} will not run it.`
+        : mcp ? `Allowed once: ${who} runs it at its next call.` : `Allowed: ${who} runs it now.`);
     } catch (e) {
       setErr(errorParts(e));
     } finally {
@@ -343,7 +345,7 @@ function lineOf(it: InboxItem): string {
 
 /** Where it comes from, after the project: the flow, or who asks (none for a part's own kind: its card says). */
 function whereOf(it: InboxItem, partKind: boolean): string {
-  if (it.permission) return it.permission.session === "mcp" ? "Claude Code" : "KeelBot";
+  if (it.permission) return it.permission.session === "mcp" ? mcpClients(it.permission.clients) : "KeelBot";
   if (partKind || it.kind === PLUGIN_INSTALL || it.kind === STACK_SETUP || it.task) return "";
   return it.flow ?? "";
 }

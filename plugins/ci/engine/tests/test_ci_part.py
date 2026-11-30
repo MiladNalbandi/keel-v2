@@ -27,6 +27,7 @@ from keel_engine.tools import mcp as mcp_tools
 from keel_engine.tools.agent_tools import ToolBox
 from keel_engine.workflows.model import from_dict
 from keel_engine.workflows.validate import validate
+from keel_plugin_ci import mcp_tools as ci_mcp
 
 ROOT = Path(__file__).resolve().parents[4]
 PLUGIN = ROOT / "plugins" / "ci"
@@ -217,3 +218,111 @@ def test_the_packed_content_is_where_the_engine_reads_it(packed):
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                          env={**os.environ, "PYTHONPATH": str(folder / "engine")}, check=True).stdout.split()
     assert out == [str((folder / "content").resolve()), "True"]
+
+
+def _inbox_mod():
+    """engine/tests/inbox_fake.py: keel's Inbox over the api, as keel2 mcp sees it (docs/plans/mcp-fewer-oks.md part A)."""
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__import__("keel_engine.mcp_server").mcp_server.__file__).resolve().parents[1] / "tests" / "inbox_fake.py"
+    spec = importlib.util.spec_from_file_location("inbox_fake", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class CiApi:
+    """The api routes keel_ci_rerun uses, with keel's Inbox (inbox_fake.FakeInbox)."""
+
+    def __init__(self, token=True):
+        import httpx
+
+        self.httpx, self.token, self.box, self.reruns = httpx, token, _inbox_mod().FakeInbox(), []
+
+    def __call__(self, req):
+        httpx, path = self.httpx, req.url.path
+        got = self.box.handle(req)
+        if got is not None:
+            return got
+        if path == "/api/projects":
+            return httpx.Response(200, json=[{"id": "shop", "name": "shop", "root": "/workspace/shop"}])
+        if path == "/api/projects/shop/plugins":
+            return httpx.Response(200, json=[{"name": "ci", "enabled": True}])
+        if path == "/api/github":           # admin only (McpLevels ADMIN_PREFIXES): keel2 mcp --write never gets it
+            return httpx.Response(403, json={"error": "This needs the MCP admin level"})
+        if path == "/api/projects/shop/ci/github" and self.token is not None:   # None: a keel api before this route
+            return httpx.Response(200, json={"set": self.token})
+        if req.method == "POST" and path == "/api/projects/shop/ci/runs/11/rerun":
+            self.reruns.append(11)
+            return httpx.Response(200, json={"id": 11, "rerun": True})
+        return httpx.Response(404, json={"error": f"No route {path}"})
+
+
+@pytest.mark.parametrize("mode", ["default", "token"])
+@pytest.mark.parametrize("yes", [False, True])
+def test_the_rerun_asks_in_keels_inbox_and_a_token_alone_does_nothing(monkeypatch, tmp_path, yes, mode):
+    # #227 (docs/plans/mcp-fewer-oks.md 3.3): out of band, a token at once, its card stays under --yes
+    import httpx
+    from conftest import ENGINE
+    from keel_engine import extensions, mcp_server
+
+    if mode == "token":     # the part tools keep their Inbox card in token mode too
+        monkeypatch.setenv("KEEL_MCP_CONFIRM", "token")
+    else:
+        monkeypatch.delenv("KEEL_MCP_CONFIRM", raising=False)
+    monkeypatch.delenv("KEEL_PROJECT", raising=False)
+    monkeypatch.setenv("KEEL_PLUGIN_PATHS", str(ENGINE))
+    monkeypatch.setenv("KEEL_PLUGIN_ADDONS", "keel_plugin_ci")
+    extensions.reload()
+    box, s = _inbox_mod(), CiApi()
+    srv = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=httpx.MockTransport(s)), yes=yes)
+    first = asyncio.run(box.call(srv, "keel_ci_rerun", {"run_id": 11}))
+    assert "keel put the question in its Inbox (p_000000000001)" in first and s.box.new_cards() == 1 and not s.reruns
+    assert s.box.cards["p_000000000001"]["command"] == "gh run rerun 11 --failed"
+    token = box.token_of(first)
+    assert "has not approved" in asyncio.run(box.call(srv, "keel_ci_rerun", {"run_id": 11, "confirm": token})) and not s.reruns
+    s.box.asks["p_000000000001"] = {"decision": "allow", "why": ""}
+    assert asyncio.run(box.call(srv, "keel_ci_rerun", {"run_id": 11, "confirm": token})) == "The failed jobs of run #11 run again."
+    assert s.reruns == [11]
+    # #222 no GitHub token: the reason at once, no card
+    none = CiApi(token=False)
+    srv = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=httpx.MockTransport(none)))
+    out = asyncio.run(box.call(srv, "keel_ci_rerun", {"run_id": 11}))
+    assert out.startswith("keel: cannot run") and "no GitHub token" in out and none.box.new_cards() == 0
+    # keel cannot tell (an api before GET /projects/{pid}/ci/github): it asks as before, with the card's command
+    hidden = CiApi(token=None)
+    srv = mcp_server.build_server(level="write", api=mcp_server.KeelApi("http://keel.test", transport=httpx.MockTransport(hidden)))
+    assert "keel put the question in its Inbox" in asyncio.run(box.call(srv, "keel_ci_rerun", {"run_id": 11}))
+    assert hidden.box.cards["p_000000000001"]["command"] == "gh run rerun 11 --failed" and not hidden.reruns
+    extensions.reload()
+
+
+class _OldKeel:
+    """A keel before 0.16.1: its PartServer has no act()."""
+
+
+class _BeforePartA:
+    """A keel from 0.16.1 to before part A: act() has no precheck, and its PartServer no `prechecks`."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def act(self, ctx, name, what, fn, *a, confirm=False, **kw):
+        assert "precheck" not in kw
+        self.calls.append((name, confirm))
+        return fn(*a, **kw)
+
+
+@pytest.mark.parametrize("srv", [_OldKeel(), _BeforePartA()])
+def test_an_older_keel_never_runs_a_part_tool_ungated(srv):
+    """#227 the part tool's own ask is gone: on a keel without the Inbox card as gate it refuses (never runs), and a
+    precheck never reaches an older act()."""
+    ran = []
+    fn = lambda *a, **kw: ran.append(a) or "ran"  # noqa: E731
+    run = ci_mcp._acting(srv, lambda f, *a, **kw: f(*a, **kw))
+    out = asyncio.run(run(None, "keel_ci_rerun", "rerun the failed jobs", fn, "x", confirm=True, precheck=lambda *a, **kw: None))
+    assert out.startswith("keel: this keel cannot ask the person") and "rerun the failed jobs" in out and not ran
+    if isinstance(srv, _BeforePartA):
+        assert asyncio.run(run(None, "keel_x", "read", fn, "x", precheck=lambda *a, **kw: None)) == "ran"
+        assert srv.calls == [("keel_x", False)]
