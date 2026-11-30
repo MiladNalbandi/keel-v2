@@ -3,9 +3,10 @@
 Status: approved by goldfish review round 3 (Dash: STU-115, STU-116, STU-117); Milad said go (2026-11-29).
 Files in keel's data folder (not database rows) and the four phases are kept as written.
 
-Progress: phase 1 in PR (engine `projects.py`, `tools/worktrees.py` base / project_of, `layout.keel_file`, engine hook
-`POST /projects/storage-changed`; api migration V30 `projects.storage`, `Project.storage` / `store`,
-`ProjectService.setStorage`, `Layout.keelFile`). The phases are tracked in this plan, not in an OpenSpec change. Waits for review and for Milad's OK.
+Progress: phase 1 released in 0.43.0 (PR #286: engine `projects.py`, `tools/worktrees.py` base / project_of,
+`layout.keel_file`, engine hook `POST /projects/storage-changed`; api migration V30 `projects.storage`). Phase 2 (engine
+callers through `layout.keel_file` / `layout.project_file`) in its PR; left for phase 3: worktree seeding
+(`tools/worktrees.py`), the rule guard's regexes, `.keel/worktrees` callers and the agents' prompts.
 When the build starts, the tasks below are tracked as an OpenSpec change `no-keel-folder`.
 
 ## Context
