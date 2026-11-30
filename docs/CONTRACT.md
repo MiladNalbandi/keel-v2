@@ -4248,3 +4248,24 @@ GET  /api/plugins/cluster/contexts             -> ... own_kubeconfig, contexts[]
 - Tests: `engine/tests/test_client_gate.py`, `web/src/test/safetyhistory.test.tsx`, `clients/claude-code/test/
   keel.test.tsx` (`claude plugin test clients/claude-code`; not on CI: it needs the claude CLI).
 
+
+## #246 phase 1: a project's storage mode
+
+Where a project keeps keel's files, stored once in the api (`projects.storage`, migration V30) and never guessed from
+the disk. Plan: `docs/plans/no-keel-folder.md`. Phase 1 changes nothing for users: every project is `legacy`.
+
+- `Project` (api `GET /api/projects`, `GET /api/projects/{pid}`) gains `storage` (`legacy` | `store` | `export`;
+  a row that names none is `legacy`) and `store` (the project's folder in keel's storage, `$KEEL_DATA/projects/<id>`,
+  for `store`; else null). `ProjectService.setStorage(pid, mode)` is the only writer.
+- Engine `POST /projects/storage-changed {id?}` (internal token): the api calls it after a mode change; the engine
+  drops its cached answer for that project (or all of them without `id`). The cache otherwise lives 30 s.
+- Engine `projects.of(path)` (a project folder, a folder in it, or one of keel's flow worktrees) → `{id, root, mode,
+  store, worktrees}` from `GET /api/projects`; the api not reachable: no answer, read as legacy, and
+  `projects.store_for_write` refuses writes when new projects use the store (`KEEL_STORAGE_DEFAULT`, phase 4).
+- Engine `tools/worktrees.py`: `base(root)` (legacy `<root>/.keel/worktrees`; store `$KEEL_WORKTREES/<id>`, else
+  `<KEEL_DATA>/../worktrees/<id>`), `project_of(path)` and `is_worktree(path)` match whole path parts; they replace
+  every `/.keel/worktrees/` string cut (rules, knowledge, stack_setup, agent_sandbox).
+- `layout.keel_file(root, ".keel/…", write=False)` (engine) and `Layout.keelFile(root, ".keel/…", store)` (api): the
+  real file of a logical keel path. legacy/export: in the project; store: `<store>/docs/…` for specs, knowledge, adr,
+  RUNNING.md, CLAUDE.md, hunts, chats, docs; `<store>/private/…` for the rest. `..`, absolute paths,
+  `.keel/worktrees` and links out of the store are refused.
