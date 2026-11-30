@@ -1,6 +1,6 @@
 {
   "name": "keel",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "keel inside Claude Code: keel's brief, flows and gates beside the chat, and keel-gate before each command and file edit",
   "author": { "name": "Milad Nalbandi" },
   "homepage": "https://github.com/MiladNalbandi/keel-v2/tree/main/clients/claude-code",
