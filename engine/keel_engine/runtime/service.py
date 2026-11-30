@@ -824,6 +824,10 @@ class Engine:
                 out["waiting"]["person"] = True     # a workflow's person: true: only a person answers it
             if waiting.get("gate_kind"):
                 out["waiting"]["gate_kind"] = waiting["gate_kind"]      # run_mode.KINDS: what kind of pause this is
+            # #267 this visit's wait id (a person's switch names it), the choices only a person makes and their targets
+            for k in ("wait", "person_choices", "targets", "pending", "connection"):
+                if waiting.get(k):
+                    out["waiting"][k] = waiting[k]
             if waiting.get("kind") == "session":
                 # 0.29 a work order for the connected session (runtime/session_steps.py): what it asks, without the long
                 # texts (the session reads those with keel_session_next); gone: the Inbox's question
