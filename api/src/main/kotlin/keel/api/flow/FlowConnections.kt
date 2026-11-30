@@ -44,7 +44,7 @@ class FlowConnections(
             if (conn["kind"] == "session") return "Connected session · ${conn["client"] ?: "an MCP client"}"
             if (conn["kind"] == "legacy" || conn["kind"] == null) return "Several models (started before keel 0.43)"
             val p = conn["provider"] as? String ?: ""
-            val m = (conn["model"] as? Map<*, *>)?.get("model") as? String
+            val m = ((conn["model"] as? Map<*, *>)?.get("model") as? String)?.takeIf { it.isNotBlank() }
             val ep = (conn["endpoint"] as? String)?.let { " · $it" } ?: ""
             return "${LABELS[p] ?: p}$ep" + (m?.substringAfter("/")?.let { " · $it" } ?: "")
         }
@@ -153,7 +153,7 @@ class FlowConnections(
         if (p == "local") servers.local().endpoints.mapNotNull { e ->
             val m = defaultModel?.takeIf { it.provider == "local" && endpointOf(it) == e.name } ?: return@mapNotNull null
             api("local", e.name, m).let { it + ("label" to label(it)) }
-        } else if (connections.isSetUp(p)) listOf(api(p, null, defaultModel ?: Model(p, "api", "")).let { it + ("label" to label(it)) })
+        } else if (connections.isSetUp(p)) listOf(api(p, null, defaultModel ?: Model(p, "api", ConnectionService.DEFAULT_MODELS[p] ?: p)).let { it + ("label" to label(it)) })
         else emptyList()
     }
 }

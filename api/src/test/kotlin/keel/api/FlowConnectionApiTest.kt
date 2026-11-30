@@ -22,6 +22,11 @@ class FlowConnectionApiTest : ApiTest() {
             .andExpect(status().isConflict).json()
         assertThat(err["error"].asText()).contains("connection OpenAI").contains("is not connected").contains("no API key for OpenAI")
         assertThat(err["hint"].asText()).contains("Settings › Models & keys")
+        // the hint names the connected ones with their model (never "Anthropic · ." with an empty model)
+        put("/api/secrets/ANTHROPIC_API_KEY", mapOf("value" to "sk-ant-conn-test")).andExpect(status().isOk)
+        val again = post("/api/projects/$pid/flows", mapOf("workflow_id" to "feature", "title" to "x", "connection" to "codex"))
+            .andExpect(status().isConflict).json()
+        assertThat(again["hint"].asText()).contains("pick a connected one: Anthropic · ").doesNotContain("· .")
     }
 
     @Test
