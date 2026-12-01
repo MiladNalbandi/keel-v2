@@ -78,11 +78,12 @@ async function status($: EngineInterface): Promise<void> {
 }
 
 /** Ask keel for the view; a new waiting item is a toast; the first view's brief is the session's. */
-async function refresh($: EngineInterface, quiet = false): Promise<KeelView | null> {
+async function refresh($: EngineInterface, quiet = false, ms = 10_000): Promise<KeelView | null> {
   const before = await read($, view)
   let next: KeelView | null = null
   try {
-    next = parseView(await call($, 'keel_client_view', {}, 10_000))
+    next = parseView(await call($, 'keel_client_view', {}, ms))
+    if (next === null) throw new Error('keel gave no view of this project')
     if ((await read($, link)).error) await update($, link, l => ({ ...l, error: null }))
   } catch (err) {
     await update($, link, l => ({ server: l.server, error: err instanceof Error ? err.message : String(err) }))
@@ -99,6 +100,15 @@ async function refresh($: EngineInterface, quiet = false): Promise<KeelView | nu
   }
   await status($)
   return next
+}
+
+/**
+ * Every hook that needs the view calls this first: when the session has none (a new or reset session), ask keel again
+ * (unless it already failed: the poll reconnects then) and start the poll when it is not running.
+ */
+async function ensure($: EngineInterface): Promise<void> {
+  if (!(await read($, view)) && !(await read($, link)).error) await refresh($, true, CHECK_MS)
+  if (!ticking) ticking = $.clock.every(POLL_MS, () => refresh($))
 }
 
 /** Approve a plain gate from the pane (the person's press). */
@@ -118,6 +128,7 @@ async function judge(
   tool: string,
   input: unknown,
 ): Promise<{ decision: 'deny' | 'ask'; reason: string } | null> {
+  await ensure($)
   const v = await read($, view)
   if (!v?.project) return (await read($, link)).error ? unreachable(tool, guard, 'keel is not connected') : null
   let verdict: KeelVerdict
@@ -172,6 +183,7 @@ export const register: Register = (on, options) => {
   // The brief: what keel gives the agent at the start, with no tool call. Fixed for the session.
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
+    await ensure($)
     const text = await read($, brief)
     if (!text) return composed
     return { ...composed, sections: [...composed.sections, { id: 'keel:brief', text, scope: 'session' as const }] }
@@ -208,6 +220,7 @@ export const register: Register = (on, options) => {
       return { text: line ? `keel: ${line}` : 'keel did not answer.' }
     }
     if (args === 'brief') {
+      await ensure($)
       const text = await read($, brief)
       return { text: text ? `The brief this session's agent got from keel:\n\n${text}` : 'keel gave no brief (no keel project here).' }
     }
