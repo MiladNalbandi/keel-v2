@@ -11,7 +11,7 @@ tool an agent connects to; it is not there to manage agents.
 
 ## Summary
 
-- **The daily e2e suite passes on 0.41.3**: 33 passed, 1 skipped (J20, the Org plugin is parked), 0 failed, in 3.8 min. Earlier runs, listed in a comment on #203: 0.41.1 31 passed, 0.40.0 29 passed and 1 failed. J24 (Review comment → Ask KeelBot), which failed on 0.40.0
+- **The daily e2e suite passes on 0.41.3**: 33 passed, 1 skipped (J20, the Org plugin is parked), 0 failed, in 3.8 min. The earlier versions are in the table "Daily e2e suite per version" below. J24 (Review comment → Ask KeelBot), which failed on 0.40.0
   (409s in the console), passes since #251 (0.41.2).
 - **Main flow** (feature flow: spec → contract → tests → code → review → commits, 8 gates): **every run finished**: 5 of 5 on
   0.40.1, 0.41.1 and 0.41.3, 3 of 3 on 0.40.0. 0.41.3 median 14.4 s per flow on the fake model; a gate answer takes 191 ms.
@@ -89,9 +89,22 @@ Feature flow, fake model, median of 5 runs (3 runs on 0.40.0):
 
 The spread between versions (13–50 s for the same flow) is probably not keel. The machine was shared with other agents'
 jobs. 0.41.1's 27 s was measured while the daily suite and other jobs ran (a first try during the suite gave 37 s).
-0.41.3 on a quieter machine (load average about 2) is back at 14.4 s. Inside one run every step takes under 1.8 s (median per step: spec 0.28 s, plan 0.41 s, red 0.31 s, green 0.51 s, review
-0.46 s, the slowest are the gates, 0.75–1.76 s, which include the test driver's polling). **A real model sets the speed and cost
-of a flow; this box has no model key, so real token cost per flow is not measured.**
+0.41.3 on a quieter machine (load average about 2) is back at 14.4 s.
+
+Inside one run, every step takes under 1.8 s. Median per step: spec 0.28 s, plan 0.41 s, red 0.31 s, green 0.51 s,
+review 0.46 s. The gates are the slowest, 0.75–1.76 s, because they include the test driver's polling.
+
+**A real model sets the speed and cost of a flow.** This box has no model key, so the real token cost per flow is not
+measured.
+
+### Daily e2e suite per version
+
+| keel | Date | Passed | Failed | Skipped | Time | Notes |
+|---|---|---|---|---|---|---|
+| 0.40.0 | 22 Nov | 29 | 1 | 1 | 11.2 min | J24 failed: 409s in the console (fixed by #251) |
+| 0.40.1 | 24 Nov | 30 | 0 | 1 | 7.5 min | |
+| 0.41.1 | 26 Nov | 31 | 0 | 1 | 7.1 min | new: J28 (Home intro), J20 skipped (Org is parked) |
+| 0.41.3 | 27 Nov | 33 | 0 | 1 | 3.8 min | new: J29 (KeelBot chat), J20 skipped |
 
 Pages on 0.41.3: 25 pages, 0.59–1.27 s each, at both widths.
 Per page on 0.41.1 (time until the page settled, desktop / phone): Home 677/651 ms, Inbox 590/577, Flow 1036/1010, Code
