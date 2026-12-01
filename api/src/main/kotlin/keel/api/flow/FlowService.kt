@@ -1111,7 +1111,7 @@ class FlowService(
             "t.source, t.replaced_by " +
             "FROM threads t WHERE t.project_id = ? AND ${SHOWN.replace("status", "t.status").replace("hidden_at", "t.hidden_at")}" +
             (if (wf != null) " AND t.workflow_id = ?" else "") + " ORDER BY t.updated_at DESC LIMIT ?"
-        val args = listOfNotNull(pid, wf, limit.coerceIn(1, 100)).toTypedArray()
+        val args = listOfNotNull<Any>(pid, wf, limit.coerceIn(1, 100)).toTypedArray()
         val latest = currentAndLatest(pid).second
         return jdbc.query(sql, { rs, _ ->
             val state = rs.getString(7)?.let { runCatching { mapper.readTree(it) }.getOrNull() }
