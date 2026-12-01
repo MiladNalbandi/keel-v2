@@ -317,11 +317,16 @@ class Engine:
     async def _drive(self, tid: str, inp, cfg: dict | None):
         ctx = await self._context(tid)
         graph = await self._graph(tid)
+        dropped = False
         try:
             await self._set_status(tid, "running")     # inside: a write that fails is this run's failure, said so
             async for _values in graph.astream(inp, cfg or self._cfg(tid), stream_mode="values"):
                 pass
             snap = await graph.aget_state(self._cfg(tid))
+            # #267 before any event: a listener woken by gate.waiting or thread.done (the Supervisor) reads state(),
+            # which says "running" while this task is alive, so nothing may be awaited after the event
+            await self._drop_start(tid)
+            dropped = True
             waiting = self._waiting(snap)
             if waiting:
                 await self._set_status(tid, "waiting")
@@ -367,7 +372,8 @@ class Engine:
             ctx.emit("thread.failed", data={"error": f"{type(exc).__name__}: {exc}"[:1000]})
         finally:
             ctx.resume_qid = None        # the answer it carried was used (or the run ended without it)
-            await self._drop_start(tid)  # #267 only when its checkpoint is there
+            if not dropped:
+                await self._drop_start(tid)  # #267 only when its checkpoint is there
 
     @staticmethod
     def _crash_answer(ctx: ThreadContext, waiting: dict | None, decision: str, payload: dict | None) -> None:
