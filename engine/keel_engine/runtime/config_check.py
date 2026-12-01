@@ -25,7 +25,7 @@ from pathlib import Path
 
 import yaml
 
-from .. import rules
+from .. import layout, rules
 from . import container
 
 CONFIG = ".keel/config.yml"
@@ -41,7 +41,7 @@ SEPARATORS = ("&&", "||", ";", "|")
 def _line_of(root: str, key: str) -> int | None:
     """The line of `<key>:` under commands: in .keel/config.yml (1-based), or None."""
     try:
-        lines = (Path(root) / CONFIG).read_text().splitlines()
+        lines = layout.keel_file(root, CONFIG).read_text().splitlines()
     except OSError:
         return None
     rx = re.compile(rf"^\s+{re.escape(key)}\s*:")
@@ -157,7 +157,7 @@ def stale(root: str) -> list[dict]:
     from ..tools import testcmd
 
     r = Path(root)
-    if not (r / CONFIG).is_file():
+    if not layout.keel_file(root, CONFIG).is_file():
         return []
     cmds = rules.load_config(root).get("commands") or {}
     out = []

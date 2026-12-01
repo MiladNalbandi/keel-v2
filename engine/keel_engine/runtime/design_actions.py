@@ -28,6 +28,7 @@ import re
 from pathlib import Path
 
 from ..tools import git
+from .. import layout
 from . import md
 from .flow_actions import _fail, _ok
 
@@ -73,16 +74,18 @@ def _find_doc(a) -> tuple[str | None, str | None, str]:
     for cand in (a.data.get("doc"), seed.get("doc")):
         if cand:
             rel = str(cand).strip().removeprefix("./")
-            if not (root / rel).is_file():
+            f = layout.project_file_or_none(root, rel)
+            if f is None or not f.is_file():
                 return None, None, f"There is no file {rel} in the project."
-            return rel, (root / rel).read_text(errors="replace"), rel
+            return rel, f.read_text(errors="replace"), rel
     text = str(seed.get("text") or a.data.get("text") or "").strip()
     if text:
         return None, text, str(seed.get("source") or "the document")
     for m in DOC_IN_TEXT.finditer(f"{a.title or ''}\n{a.request or ''}"):
         rel = m.group(1).removeprefix("./")
-        if (root / rel).is_file():
-            return rel, (root / rel).read_text(errors="replace"), rel
+        f = layout.project_file_or_none(root, rel)
+        if f is not None and f.is_file():
+            return rel, f.read_text(errors="replace"), rel
     return None, None, "No document to review."
 
 

@@ -21,11 +21,10 @@ from __future__ import annotations
 
 import os
 import re
-from pathlib import Path
 
 import yaml
 
-from .. import rules
+from .. import layout, rules
 from ..tools import git
 
 CONFIG = ".keel/config.yml"
@@ -198,7 +197,7 @@ def _write(root: str, base_branch: str | None = None, remote: str | None = None,
     line stays as it is."""
     from . import rules_view
 
-    f = Path(root) / CONFIG
+    f = layout.keel_file(root, CONFIG, write=True)
     if not f.is_file():
         raise BaseError(409, "This project has no .keel/config.yml yet.", "Run keel init (Flow page) first.")
     text = f.read_text()
@@ -295,7 +294,7 @@ def view(root: str) -> dict:
     out.update(remotes=names, setting=setting(cfg), missing=missing(root, cfg),
                branches=[b for b in git.git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads").stdout.split() if b]
                if names or git.is_repo(root) else [],
-               configured_file=(Path(root) / CONFIG).is_file())
+               configured_file=layout.keel_file(root, CONFIG).is_file())
     return out
 
 

@@ -22,8 +22,6 @@ Off, it never blocks; push_warnings says it is off, and ship's verify release st
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from .. import layout, rules
 from ..rules import checks
 from ..tools import git
@@ -50,7 +48,7 @@ def gates_off(where: str | dict | None) -> list[dict]:
     if isinstance(where, dict):
         cfg = where
     else:
-        if not where or not (Path(where) / ".keel" / "config.yml").is_file():
+        if not where or not layout.keel_file(where, ".keel/config.yml").is_file():
             return []
         cfg = layout.raw_config(where)
     return [] if release_required(cfg) else [{"gate": "release", "why": RELEASE_OFF, "fix": RELEASE_ON_FIX}]
@@ -59,7 +57,7 @@ def gates_off(where: str | dict | None) -> list[dict]:
 def release_view(root: str) -> dict:
     """What Settings › Flow and gates and keel_release_check show: is the whole test suite required before a push, and
     what .keel/config.yml says (setting: true, false or None when it has no release block)."""
-    configured = (Path(root) / ".keel" / "config.yml").is_file()
+    configured = layout.keel_file(root, ".keel/config.yml").is_file()
     raw = layout.raw_config(root) if configured else {}
     r = raw.get("release") if isinstance(raw.get("release"), dict) else {}
     setting = r.get("required") if isinstance(r.get("required"), bool) else None
@@ -169,7 +167,7 @@ def push_blockers(root: str, base: str | None = None, secrets: list[dict] | None
         where = sorted({f"{s.get('file')}: {s.get('why')}" for s in found})
         out.append({"gate": "secrets", "why": "what looks like a secret: " + "; ".join(where[:5]),
                     "fix": "remove it and read the value from an environment variable (or mark a fixture line keel:allow-secret)"})
-    if not (Path(root) / ".keel" / "config.yml").is_file():
+    if not layout.keel_file(root, ".keel/config.yml").is_file():
         return out
     cfg = rules.load_config(root)
     key = project or root
@@ -185,7 +183,7 @@ def push_blockers(root: str, base: str | None = None, secrets: list[dict] | None
                  "run the coverage command on this commit (the flow's verify_coverage step)",
                  "add tests until commands.coverage passes", "no coverage verdict for this commit", "below the threshold")
     out += [{k: g[k] for k in ("gate", "why", "fix")} for g in _scanner_gates(root, base, cfg, key) if g["required"]]
-    kdirs = [d for d in layout.resolve(root).knowledge_dirs if (Path(root) / d).is_dir()]
+    kdirs = [d for d in layout.resolve(root).knowledge_dirs if layout.project_file(root, d).is_dir()]
     if kdirs:
         v = verdicts.latest(key, "memory")
         fix = "run the knowledge check (a knowledge refresh ends with it)"
@@ -206,7 +204,7 @@ def for_agents(root: str, base: str | None = None, project: str | None = None) -
     refuses an agent's own `git push` / `gh pr create` while this is not empty. Nothing that changes them (verify steps,
     keel's commits) runs during an agent run. Only for a project that adopted keel; never fails a run."""
     try:
-        if not (Path(root) / ".keel" / "config.yml").is_file():
+        if not layout.keel_file(root, ".keel/config.yml").is_file():
             return []
         return [{k: b.get(k) for k in ("gate", "why", "fix")} for b in push_blockers(root, base, project=project)]
     except Exception:  # noqa: BLE001  the gate is a helper; the release checks before keel's push stay
@@ -216,7 +214,7 @@ def for_agents(root: str, base: str | None = None, project: str | None = None) -
 def push_warnings(root: str, base: str | None = None, project: str | None = None) -> list[dict]:
     """The deps and security gates the project does not require (not run, stale or failing), and the release gate when
     the project turned it off: told, not enforced."""
-    if not git.is_repo(root) or not (Path(root) / ".keel" / "config.yml").is_file():
+    if not git.is_repo(root) or not layout.keel_file(root, ".keel/config.yml").is_file():
         return []
     cfg = rules.load_config(root)
     off = [{"gate": "release", "why": RELEASE_OFF_WARNING, "fix": RELEASE_ON_FIX}] \

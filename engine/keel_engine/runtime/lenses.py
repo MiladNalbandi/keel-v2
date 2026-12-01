@@ -21,7 +21,7 @@ import os
 import re
 from pathlib import Path
 
-from .. import config
+from .. import config, layout
 
 KEEL_DIR = "review-lenses"
 PROJECT_DIR = Path(".keel") / "lenses"
@@ -89,8 +89,8 @@ def keel_dir() -> Path:
     return config.content_dir() / KEEL_DIR
 
 
-def project_dir(root: str | Path) -> Path:
-    return Path(root) / PROJECT_DIR
+def project_dir(root: str | Path, write: bool = False) -> Path:
+    return layout.keel_file(root, PROJECT_DIR.as_posix(), write)
 
 
 def project_file(root: str | Path, name: str) -> Path | None:
@@ -153,7 +153,7 @@ def write(root: str | Path, name: str, title: str, description: str, checklist: 
     text = render(title, description, checklist)
     if len(text) > MAX_BYTES:
         raise LensError(400, f"A lens is at most {MAX_BYTES // 1000} KB.")
-    d = project_dir(root)
+    d = project_dir(root, write=True)
     f = d / f"{n}.md"
     if f.resolve().parent != d.resolve() and d.exists():
         raise LensError(400, "A lens lives in .keel/lenses/.")
@@ -173,7 +173,7 @@ def save_text(root: str | Path, name: str, text: str) -> dict:
         raise LensError(400, f"A lens is at most {MAX_BYTES // 1000} KB.")
     if not parse(text)["checklist"]:
         raise LensError(400, 'A lens needs a "## Checklist" section with what to check.')
-    f = project_dir(root) / f"{n}.md"
+    f = project_dir(root, write=True) / f"{n}.md"
     if not f.is_file():
         raise LensError(404, f"The project has no lens .keel/lenses/{n}.md.")
     tmp = f.with_name(f.name + ".keel-tmp")

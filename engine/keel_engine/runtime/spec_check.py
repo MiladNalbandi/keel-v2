@@ -320,9 +320,11 @@ def template_path() -> str:
 def read_spec(root: str, rel: str | None) -> str:
     if not rel:
         return ""
-    p = Path(root) / rel
+    from .. import layout
+
+    p = layout.project_file_or_none(root, rel)
     try:
-        return p.read_text(errors="replace") if p.is_file() else ""
+        return p.read_text(errors="replace") if p is not None and p.is_file() else ""
     except OSError:
         return ""
 
@@ -335,10 +337,15 @@ def start_spec(root: str, rel) -> str | None:
     rel = rel.strip().removeprefix("./")
     if rel.startswith("/") or ".." in rel.split("/") or not rel.endswith(".md"):
         return None
+    from .. import layout
+
     base = Path(root).resolve()
-    p = base / rel
+    p = layout.project_file_or_none(base, rel)      # a .keel/… spec may be in keel's storage (#246)
+    if p is None:
+        return None
     try:
-        if p.is_symlink() or not p.is_file() or not p.resolve().is_relative_to(base):
+        inside = base if p.is_relative_to(base) else p.parent.resolve()
+        if p.is_symlink() or not p.is_file() or not p.resolve().is_relative_to(inside):
             return None
     except OSError:
         return None

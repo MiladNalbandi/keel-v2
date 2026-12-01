@@ -31,7 +31,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from .. import config, rules
+from .. import config, layout, rules
 from ..rules import checks
 from ..tools import git, git_auth, testcmd
 from ..tools.agent_tools import command_env
@@ -176,7 +176,7 @@ def ticket_items(text: str) -> list[str]:
 
 def team_items(root: str) -> tuple[list[str], str]:
     """The team's definition of done: .keel/dod.md, else keel's starter list (content/templates/dod.md)."""
-    own = Path(root) / DOD
+    own = layout.keel_file(root, DOD)
     path, source = (own, DOD) if own.is_file() else (config.content_dir() / "templates" / "dod.md", "keel's starter list")
     try:
         text = path.read_text()

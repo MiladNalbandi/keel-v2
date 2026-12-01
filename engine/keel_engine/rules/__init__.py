@@ -380,7 +380,7 @@ def load_config(root: str | Path | None) -> dict:
 
     data = layout.raw_config(root)
     cfg = make_config(data)
-    cfg["configured"] = (Path(root) / ".keel" / "config.yml").is_file()
+    cfg["configured"] = layout.keel_file(root, ".keel/config.yml").is_file()
     cfg["packs"], cfg["pack_errors"] = load_packs(root)
     lay = layout.resolve(root, data)
     cfg["layout"] = lay.name
