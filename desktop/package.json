@@ -20,5 +20,9 @@
     "electron-builder": "26.18.1",
     "typescript": "5.6.3"
   },
-  "desktopName": "keel.desktop"
+  "desktopName": "keel.desktop",
+  "overrides": {
+    "minimatch": "^11.0.10",
+    "cross-spawn": "^7.0.6"
+  }
 }
