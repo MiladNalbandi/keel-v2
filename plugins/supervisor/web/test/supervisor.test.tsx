@@ -83,7 +83,7 @@ describe("the Supervisor plugin's web part", () => {
     location.hash = "#/jobs/supervisor";
     render(<App />);
     const table = await screen.findByRole("table", { name: "Supervisor decisions" });
-    expect(within(table).getByText("answered approve")).toBeInTheDocument();
+    expect(await within(table).findByText("answered approve")).toBeInTheDocument();
     expect(within(table).getByText("Spec says 410, test 404.")).toBeInTheDocument();
   });
 
@@ -96,7 +96,7 @@ describe("the Supervisor plugin's web part", () => {
     location.hash = "#/jobs/supervisor";
     render(<App />);
     const table = await screen.findByRole("table", { name: "Supervisor decisions" });
-    expect(screen.getByText("Looked today")).toBeInTheDocument();
+    expect(await screen.findByText("Looked today")).toBeInTheDocument();
     await user.click(within(screen.getByRole("group", { name: "Show" })).getByRole("button", { name: /^Called you/ }));
     expect(within(table).queryByText("answered approve")).toBeNull();
     await user.click(within(table).getByRole("button", { name: "Spec says 410, test 404." }));
@@ -118,7 +118,7 @@ describe("the Supervisor plugin's web part", () => {
     location.hash = "#/jobs/supervisor";
     render(<App />);
     const table = await screen.findByRole("table", { name: "Supervisor decisions" });
-    expect(within(table).getByLabelText("Suggested commands")).toHaveTextContent("$ tools/lock.py --all");
+    expect(await within(table).findByLabelText("Suggested commands")).toHaveTextContent("$ tools/lock.py --all");
     await user.click(within(table).getByRole("button", { name: "Run these commands" }));
     await waitFor(() => expect(resumed).toEqual([{ tid: "t-sup", decision: "approve", why: "the Supervisor's commands",
       payload: { choice: "own_fix", commands: ["tools/lock.py --all"] } }]));

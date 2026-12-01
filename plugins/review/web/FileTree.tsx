@@ -148,7 +148,7 @@ export function FileTree({
             ▸
           </span>
           <Icon name="files" size={14} />
-          <span className="rv-td-n">{d.name}</span>
+          <span className="rv-td-n">{d.name}</span>{" "}
           <span className={`rv-cnt${done === inside.length ? " rv-all" : ""}`}>
             {done}/{inside.length}
           </span>

@@ -43,7 +43,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with: { enable-cache: true }
       - uses: actions/setup-node@v7
-        with: { node-version: 20 }
+        with: { node-version: 22 }
       # like ci's engine job: projects use the system Python, the plugins' engine tests run with each engine folder on PYTHONPATH
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq python3-pytest python-is-python3
       - run: uv run --with pytest pytest -q
@@ -128,7 +128,7 @@ jobs:
           echo "plugins: $(paste -sd' ' - <<< "$names")"
       - uses: actions/setup-node@v7
         if: steps.pick.outputs.names != ''
-        with: { node-version: 20, cache: npm, cache-dependency-path: web/package-lock.json }
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
       - uses: actions/setup-java@v6
         if: steps.pick.outputs.names != ''
         with: { distribution: temurin, java-version: 21, cache: gradle }

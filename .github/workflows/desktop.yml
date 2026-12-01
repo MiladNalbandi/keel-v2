@@ -51,7 +51,7 @@ jobs:
         with: { distribution: temurin, java-version: "21" }
       - if: steps.rel.outputs.found != '1'
         uses: actions/setup-node@v7
-        with: { node-version: "20" }
+        with: { node-version: "22" }
       - if: steps.rel.outputs.found != '1'
         run: scripts/build-native.sh dist
       - uses: actions/upload-artifact@v7

@@ -122,7 +122,7 @@ export function StartCard({ pid, body }: { pid: string; body: string }) {
           {err && (
             <div className="kb-err" role="alert">
               <b>{err.message}</b>
-              {err.hint && <span className="sub"> {err.hint}</span>}
+              {err.hint && <>{" "}<span className="sub">{err.hint}</span></>}
               {err.dirty && (
                 <button
                   type="button"

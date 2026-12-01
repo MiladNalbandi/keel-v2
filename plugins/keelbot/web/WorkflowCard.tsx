@@ -134,7 +134,7 @@ export function WorkflowCard({
           {err && (
             <p className="kb-err" role="alert">
               <b>{err.message}</b>
-              {err.hint && <span className="sub"> {err.hint}</span>}
+              {err.hint && <>{" "}<span className="sub">{err.hint}</span></>}
             </p>
           )}
           <div className="row">

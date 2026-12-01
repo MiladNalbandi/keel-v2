@@ -184,7 +184,7 @@ function GitHubIssuesForm({ pid, view, onSaved, onRemoved }: {
         <Note tone={test.ok ? "ok" : "err"} role="status">
           {test.ok ? `Test OK: ${test.repo} as ${test.user ?? "?"}.${test.read_only ? " The token may only read: keel cannot close or label the issues." : ""}`
             : `Test failed: ${test.error ?? "no answer"}`}
-          {!test.ok && test.hint && <span> {test.hint}</span>}
+          {!test.ok && test.hint && <>{" "}<span>{test.hint}</span></>}
         </Note>
       )}
       {err && <ErrorBox error={err} />}

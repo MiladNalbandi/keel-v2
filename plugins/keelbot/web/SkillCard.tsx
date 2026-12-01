@@ -55,7 +55,7 @@ export function SkillCard({ pid, body }: { pid: string; body: string }) {
           ))}
         </div>
       )}
-      {err && <p className="kb-err" role="alert"><b>{err.message}</b>{err.hint && <span className="sub"> {err.hint}</span>}</p>}
+      {err && <p className="kb-err" role="alert"><b>{err.message}</b>{err.hint && <>{" "}<span className="sub">{err.hint}</span></>}</p>}
       <AskFixButton what={`saving the skill KeelBot wrote`} error={err} />
       {done ? <p className="kb-done" role="status">{done}{" "}<button type="button" className="btn sm" onClick={() => go("skills")}>Open Skills ▸</button></p>
         : <div className="row"><button type="button" className="btn sm primary" disabled={busy} onClick={() => void save()}>{busy ? "Saving…" : "Save the skill"}</button></div>}

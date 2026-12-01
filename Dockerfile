@@ -15,7 +15,7 @@
 #   docker run -p 127.0.0.1:8080:8080 -v /path/to/project:/workspace -v keel-data:/data keel-v2
 
 # ---------- build the web app (keel's own; the plugins' web parts on their own) ----------
-FROM node:20-bookworm-slim AS web
+FROM node:22-bookworm-slim AS web
 ARG EDITION=full
 WORKDIR /src/web
 COPY web/package*.json ./
@@ -40,7 +40,7 @@ RUN rm -rf /src/product/web/dist /src/plugins/*/web/dist && mkdir -p /src/produc
 # ---------- keel TUI (cli/): keel in the terminal, one file (dist/keel-tui.mjs) that needs only Node ----------
 # It uses the web's own typed client (no copy): the api, inbox and rules clients and KeelBot's, bundled in, and the
 # command table keel's terminal clients share (content/agent-clients/commands.json).
-FROM node:20-bookworm-slim AS cli
+FROM node:22-bookworm-slim AS cli
 WORKDIR /src/cli
 COPY cli/package*.json ./
 RUN npm ci --no-audit --no-fund
@@ -88,7 +88,7 @@ FROM scratch AS plugins-lock
 COPY plugins.lock /
 COPY content/ /content/
 
-FROM node:20-bookworm-slim AS plugins
+FROM node:22-bookworm-slim AS plugins
 ARG EDITION=full
 ARG PLUGINS=source
 ARG PLUGINS_LOCK_ALLOW_HTTP=0

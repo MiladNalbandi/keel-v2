@@ -40,7 +40,7 @@ export function CiCard({ pid, body }: { pid: string; body: string }) {
   return (
     <section className="kb-card" aria-label={`CI: ${label}`}>
       <div className="kb-card-h"><span className="kb-tag">CI</span><b>{label}</b>{spec.run ? <span className="sub">run #{spec.run}</span> : null}</div>
-      {err && <p className="kb-err" role="alert"><b>{err.message}</b>{err.hint && <span className="sub"> {err.hint}</span>}</p>}
+      {err && <p className="kb-err" role="alert"><b>{err.message}</b>{err.hint && <>{" "}<span className="sub">{err.hint}</span></>}</p>}
       <AskFixButton what={`KeelBot's CI button "${label}"`} error={err} />
       {done ? (
         <p className="kb-done" role="status">{done.text}{" "}

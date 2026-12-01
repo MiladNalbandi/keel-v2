@@ -33,7 +33,7 @@ export function AgentCard({ pid, body }: { pid: string; body: string }) {
       <div className="kb-card-h"><span className="kb-tag">Agent</span><b>{name}</b><span className="sub">{tools.join(", ")}</span></div>
       {spec.about && <p>{spec.about}</p>}
       <p className="kb-request"><span className="sub">Its instructions:</span> {spec.prompt}</p>
-      {err && <p className="kb-err" role="alert"><b>{err.message}</b>{err.hint && <span className="sub"> {err.hint}</span>}</p>}
+      {err && <p className="kb-err" role="alert"><b>{err.message}</b>{err.hint && <>{" "}<span className="sub">{err.hint}</span></>}</p>}
       <AskFixButton what={`saving the agent ${name}`} error={err} />
       {done ? <p className="kb-done" role="status">{done}{" "}<button type="button" className="btn sm" onClick={() => go("agents")}>Open Agents ▸</button></p>
         : <div className="row"><button type="button" className="btn sm primary" disabled={busy} onClick={() => void save()}>{busy ? "Saving…" : "Save the agent"}</button></div>}

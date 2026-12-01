@@ -381,10 +381,10 @@ describe("the Wiki page in order", () => {
     const n = screen.getByRole("navigation", { name: "Wiki pages" });
     const heads = [...n.querySelectorAll<HTMLElement>("button.wt-h")].map((b) => b.textContent);
     expect(heads.map((h) => h?.replace(/[▾▸]/g, ""))).toEqual([
-      "Specs4",
-      "Project knowledge2",
-      "Decisions2",
-      "Workflows2",
+      "Specs 4",
+      "Project knowledge 2",
+      "Decisions 2",
+      "Workflows 2",
     ]);
     // the short overview is two links at the top, the index called Overview
     expect(within(n).getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");

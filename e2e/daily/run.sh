@@ -22,9 +22,9 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 src="$(cd "$here/../.." && pwd -P)"
 
-# node 20 / java 21 from mise when there is one (Node 26 breaks jsdom; the build needs JDK 21)
+# node 22 / java 21 from mise when there is one (Node 26 breaks jsdom; the build needs JDK 21)
 if [ -z "${KEEL_E2E_IN_MISE:-}" ] && command -v mise >/dev/null 2>&1; then
-  exec env KEEL_E2E_IN_MISE=1 mise exec node@20 java@21 -- "$0" "$@"
+  exec env KEEL_E2E_IN_MISE=1 mise exec node@22 java@21 -- "$0" "$@"
 fi
 
 real=0 keep=0 only="${KEEL_E2E_ONLY:-}"

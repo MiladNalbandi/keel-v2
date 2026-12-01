@@ -318,7 +318,7 @@ describe("the editor", () => {
   it("never offers agents a change on prod, and says why", async () => {
     const user = userEvent.setup();
     const side = await openPage();
-    await user.click(within(side).getByRole("button", { name: /^PRO Metric/ }));
+    await user.click(await within(side).findByRole("button", { name: /^PRO Metric/ }));
     const form = await screen.findByRole("form", { name: "Edit PRO Metric" });
     await user.click(within(form).getByRole("tab", { name: "Access" }));
     const change = within(form).getByRole("radio", {
@@ -395,7 +395,7 @@ describe("a narrow screen", () => {
     const user = userEvent.setup();
     const side = await openPage();
     expect(screen.queryByRole("form")).toBeNull();
-    await user.click(within(side).getByRole("button", { name: /^QA 8\.0/ }));
+    await user.click(await within(side).findByRole("button", { name: /^QA 8\.0/ }));
     expect(
       await screen.findByRole("form", { name: "Edit QA 8.0" }),
     ).toBeInTheDocument();

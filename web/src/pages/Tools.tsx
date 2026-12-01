@@ -167,7 +167,7 @@ export function ToolsPage({ pid }: { pid: string }) {
                     <Fragment key={s.name}>
                       <tr>
                         <td className="rt-main tl-server"><b>{s.name}</b>{s.builtin && <> <span className="tag keel">built in</span></>}
-                          {s.label && <span className="sub"> {s.label}</span>}
+                          {s.label && <>{" "}<span className="sub">{s.label}</span></>}
                           <span className="tl-cmd mono sub" title={cmd}>{cmd}</span></td>
                         <td><span className="row" style={{ gap: 6 }}>{serverPill(s)}
                           {t && <span className={`hint ${t.ok === true ? "okc" : t.ok === false ? "badc" : ""}`} role="status">{t.ok === true ? "Test OK: " : t.ok === false ? "Test failed: " : ""}{t.text}</span>}</span></td>

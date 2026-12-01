@@ -325,7 +325,7 @@ export function InstalledTab({ view }: { view: Loaded<PluginsView> }) {
               <li key={i}>
                 <b>{x.name}</b>
                 {x.version ? (
-                  <span className="mono sub"> {x.version}</span>
+                  <>{" "}<span className="mono sub">{x.version}</span></>
                 ) : null}
                 : {x.error}
               </li>

@@ -30,7 +30,7 @@ configure({ asyncUtilTimeout: 3000 });
 export let db: Db = createDb();
 export const server = setupServer();
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 beforeEach(() => {
   signInDone();   // v0.18.1 a late 401 of the test before must not leave the sign-in screen up
   db = createDb();
