@@ -234,3 +234,20 @@ def project_file_or_none(root: str | Path, rel: str | Path) -> Path | None:
         return project_file(root, rel)
     except KeelPathError:
         return None
+
+
+def logical_of(path: str | Path) -> str | None:
+    """The logical `.keel/…` path of a file in a project's store (<KEEL_DATA>/projects/<id>/docs|private/<rest>, by its
+    real path), or None for any other path: so the rule guard treats a store's config and rules like .keel/'s."""
+    data = os.environ.get("KEEL_DATA", "").strip()
+    if not data:
+        return None
+    try:
+        rel = Path(os.path.realpath(path)).relative_to(Path(os.path.realpath(data)) / "projects")
+    except ValueError:
+        return None
+    parts = rel.parts
+    if len(parts) < 3 or parts[1] not in ("docs", "private"):
+        return None
+    logical = "/".join((".keel", *parts[2:]))
+    return logical if store_part(logical) == parts[1] else None     # docs/config.yml is no keel file

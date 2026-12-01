@@ -211,7 +211,8 @@ def _canned(req: AgentRequest) -> tuple[str | None, str, str, dict]:
         return None, "", "There is no seam to attach a compiling test yet.\nAMEND: AC-1 needs the ranking table AC-2 builds", {}
     if agent == "explorer" and phase == "spec" and req.step_name == "spec amendment":
         path = f"{specs}/{slug(title)}.md"
-        old = (Path(req.root) / path).read_text() if (Path(req.root) / path).is_file() else spec_text(title, req.acs or [])
+        f = layout.project_file(req.root, path)
+        old = f.read_text() if f.is_file() else spec_text(title, req.acs or [])
         block = ("\n## Amendments\n\n### 2026-01-01 — AC-1\nWas: the main case works.\nNow: the main case works for ties too.\n"
                  "Why: the test showed ties.\n")
         return path, old.rstrip() + "\n" + block, "Amendment written.\nREOPEN: none\nCONTRACT: no", {}
