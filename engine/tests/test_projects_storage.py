@@ -222,3 +222,26 @@ def test_hide_writes_no_exclude_line_for_a_store_project(tmp_path):
     assert layout.hide(root) is False
     exclude = root / ".git" / "info" / "exclude"
     assert "/.keel" not in (exclude.read_text() if exclude.exists() else "")
+
+
+def test_a_config_naming_a_keel_path_keel_does_not_keep_still_resolves(tmp_path):
+    root = tmp_path / "blog"
+    (root / ".keel").mkdir(parents=True)
+    (root / ".keel" / "config.yml").write_text("layout: repo\nspecs: {dir: .keel/worktrees/x}\nmemory: {dir: .keel//k}\n")
+    lay = layout.resolve(root)                     # a cloned repo's config: no KeelPathError, as before phase 2
+    assert lay.specs == ".keel/worktrees/x"
+    assert lay.knowledge_file(root, "stack").endswith("stack.md")
+
+
+def test_a_flow_document_of_a_store_project_is_written_into_the_store(tmp_path):
+    from keel_engine.runtime import flow_doc
+
+    projects.load(rows(tmp_path, shop="store"))
+    root = tmp_path / "shop"
+    f = flow_doc.write(str(root), ".keel/specs/001-a.md", "# a")
+    assert f == projects.store_dir("shop") / "docs" / "specs" / "001-a.md"
+    assert f.read_text() == "# a\n"
+    assert not (root / ".keel").exists()
+    assert flow_doc.inside(str(root), ".keel/worktrees/x/a.md") is None
+    legacy = tmp_path / "blog"
+    assert flow_doc.write(str(legacy), ".keel/specs/a.md", "x") == legacy / ".keel" / "specs" / "a.md"

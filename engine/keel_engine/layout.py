@@ -59,7 +59,8 @@ class Layout:
     def knowledge_file(self, root: str | Path, section: str) -> str:
         """The section's file to read: the layout's own, else one in another knowledge folder, else the layout's."""
         for d in self.knowledge_dirs:
-            if project_file(root, f"{d}/{section}.md").is_file():
+            f = project_file_or_none(root, f"{d}/{section}.md")
+            if f is not None and f.is_file():
                 return f"{d}/{section}.md"
         return f"{self.knowledge}/{section}.md"
 
@@ -95,7 +96,7 @@ def _sub(cfg: dict, sec: str, key: str) -> str | None:
 def _existing(root: Path, first: str, others: tuple[str, ...] | list[str], is_file: bool = False) -> tuple[str, ...]:
     out: list[str] = [first]
     for d in others:
-        f = project_file(root, d) if d else None
+        f = project_file_or_none(root, d) if d else None     # a config may name a .keel path keel does not keep
         if f is not None and d not in out and (f.is_file() if is_file else f.is_dir()):
             out.append(d)
     return tuple(out)
@@ -145,7 +146,7 @@ def resolve(root: str | Path, cfg: dict | None = None) -> Layout:
     knowledge_dirs = _existing(r, p["knowledge"], [REPO["knowledge"], HIDDEN["knowledge"]])
     adr_dirs = _existing(r, p["adr"], [REPO["adr"], HIDDEN["adr"]])
     runbooks = tuple(x for x in _existing(r, p["runbook"], [REPO["runbook"], HIDDEN["runbook"]], is_file=True)
-                     if project_file(r, x).is_file())
+                     if (f := project_file_or_none(r, x)) is not None and f.is_file())
     return Layout(name, p["specs"], p["knowledge"], p["adr"], p["runbook"], p["claude"], spec_dirs, knowledge_dirs,
                   adr_dirs, runbooks, link, missing)
 

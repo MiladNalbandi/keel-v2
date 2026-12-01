@@ -6,7 +6,9 @@ Files in keel's data folder (not database rows) and the four phases are kept as 
 Progress: phase 1 released in 0.43.0 (PR #286: engine `projects.py`, `tools/worktrees.py` base / project_of,
 `layout.keel_file`, engine hook `POST /projects/storage-changed`; api migration V30 `projects.storage`). Phase 2 (engine
 callers through `layout.keel_file` / `layout.project_file`) in its PR; left for phase 3: worktree seeding
-(`tools/worktrees.py`), the rule guard's regexes, `.keel/worktrees` callers and the agents' prompts.
+(`tools/worktrees.py`), the rule guard's regexes, `.keel/worktrees` callers, the agents' prompts, the readers of
+cited or agent-named paths (`runtime/knowledge.py` on_disk / Tree.disk, `runtime/citations.py`, `harness/tools.py`,
+`harness/context.py`, `models/fake.py`), and `projects.StoreUnavailable` answered as an EngineError (409) by the routes.
 When the build starts, the tasks below are tracked as an OpenSpec change `no-keel-folder`.
 
 ## Context

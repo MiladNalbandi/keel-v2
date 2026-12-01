@@ -370,14 +370,15 @@ def renumber_spec(root: str | Path, rel: str | None) -> str | None:
         return rel
     from .. import layout
 
-    p = layout.project_file(root, rel, write=True)
-    m = _SPEC_NO.match(p.name)
+    p = layout.project_file_or_none(root, rel)
+    m = _SPEC_NO.match(p.name) if p is not None else None
     folder = Path(rel).parent.as_posix()
     if not m or not p.is_file() or folder not in spec_folders(root):
         return rel
     if not _spec_numbers(root, skip=rel).get(int(m.group(1))):
         return rel
     nnn = next_spec_number(root, folder)
+    p = layout.project_file(root, rel, write=True)    # it is renamed: a store keel cannot place is refused here
     new = p.with_name(nnn + p.name[len(m.group(1)):])
     if new.exists():
         return rel

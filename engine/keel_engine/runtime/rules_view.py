@@ -418,7 +418,8 @@ def remove_pack(root: str, pack_id: str) -> None:
     if not packs_mod.ID.match(pack_id or ""):
         raise RulesError(400, "Not a rule pack id.")
     gone = False
-    for f in (packs_mod.folder(root, write=True) / f"{pack_id}.yaml", packs_mod.folder(root, write=True) / f"{pack_id}.yml"):
+    d = packs_mod.folder(root, write=True)
+    for f in (d / f"{pack_id}.yaml", d / f"{pack_id}.yml"):
         if f.is_file():
             f.unlink()
             gone = True
