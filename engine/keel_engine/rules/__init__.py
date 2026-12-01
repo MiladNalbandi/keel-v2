@@ -1119,23 +1119,46 @@ def docker_escape(cmd: str, root: str | None = None, depth: int = 0) -> str:
 _KEEL_RULE_PATH = re.compile(r"\.keel/(?:config\.ya?ml\b|rules\b)")
 
 
+def _store_bases() -> list[str]:
+    """How a command may name keel's data folder: its value as set, its real path, and $KEEL_DATA / ${KEEL_DATA}."""
+    data = os.environ.get("KEEL_DATA", "").strip().rstrip("/")
+    if not data:
+        return []
+    return [re.escape(b) for b in dict.fromkeys((data, os.path.realpath(data).rstrip("/")))] + [r"\$\{?KEEL_DATA\}?"]
+
+
 class _RulePath:
     """keel's rule files named in a shell command: .keel/config.yml and .keel/rules/, and (issue #246) the same files in
-    a store project's private part, <KEEL_DATA>/projects/<id>/private/ (found by their real path)."""
+    a store project's private part, <KEEL_DATA>/projects/<id>/private/. Only `search` is used (like a compiled regex)."""
 
     def search(self, text: str):
         hit = _KEEL_RULE_PATH.search(text)
         if hit:
             return hit
-        data = os.environ.get("KEEL_DATA", "").strip()
-        if not data:
-            return None
-        base = re.escape(os.path.realpath(data).rstrip("/"))
-        return re.search(base + r"/projects/[^/\s]+/private/(?:config\.ya?ml\b|rules\b)", text)
+        for base in _store_bases():
+            hit = re.search(base + r"/projects/[^/\s]+/private/(?:config\.ya?ml\b|rules\b)", text)
+            if hit:
+                return hit
+        return None
+
+
+class _InKeelDir:
+    """A `cd` into .keel, or (issue #246) into a store project's private part. Only `search` is used."""
+
+    def search(self, text: str):
+        hit = _KEEL_DIR_CD.search(text)
+        if hit:
+            return hit
+        for base in _store_bases():
+            hit = re.search(r"\bcd\s+[\"']?" + base + r"/projects/[^/\s\"']+/private/?[\"']?(?:\s|;|&|$)", text)
+            if hit:
+                return hit
+        return None
 
 
 RULE_PATH = _RulePath()
-_IN_KEEL_DIR = re.compile(r"\bcd\s+[\"']?\S*\.keel[\"']?(?:\s|;|&|$)")
+_KEEL_DIR_CD = re.compile(r"\bcd\s+[\"']?\S*\.keel[\"']?(?:\s|;|&|$)")
+_IN_KEEL_DIR = _InKeelDir()
 _RULE_FILE_NAME = re.compile(r"\bconfig\.ya?ml\b|\brules/")
 _READS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "ag", "wc", "ls", "stat", "file", "diff",
           "cmp", "test", "[", "jq", "bat", "md5sum", "sha256sum", "realpath", "readlink", "echo", "printf", "true"}

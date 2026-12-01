@@ -69,3 +69,30 @@ def test_a_write_keel_cannot_place_answers_409_with_a_hint(tmp_path, monkeypatch
     assert r.status_code == 409, r.text
     assert "keel" in r.json()["error"] and r.json().get("hint")
     assert not (root / ".keel").exists()
+
+
+def test_the_shell_guard_also_sees_keel_data_as_set_or_as_a_variable(tmp_path, monkeypatch):
+    real = tmp_path / "real-data"
+    real.mkdir()
+    link = tmp_path / "data-link"
+    link.symlink_to(real)
+    monkeypatch.setenv("KEEL_DATA", str(link))          # set through a link: the raw value and the real path count
+    store_project(tmp_path)
+    assert rules.rule_file_write(f"echo x >> {link}/projects/shop/private/config.yml")
+    assert rules.rule_file_write(f"echo x >> {real}/projects/shop/private/config.yml")
+    assert rules.rule_file_write('echo x >> "$KEEL_DATA/projects/shop/private/config.yml"')
+    assert rules.rule_file_write("sed -i s/a/b/ ${KEEL_DATA}/projects/shop/private/rules/x.yaml")
+
+
+def test_the_shell_guard_sees_a_cd_into_a_stores_private_part(tmp_path):
+    _, store = store_project(tmp_path)
+    assert rules.rule_file_write(f"cd {store}/private && echo 'x: 1' >> config.yml")
+    assert rules.rule_file_write(f"cd '{store}/private/' ; sed -i s/a/b/ rules/x.yaml")
+    assert rules.rule_file_write(f"cd {store}/private && cat config.yml") is None
+    assert rules.rule_file_write(f"cd {store}/docs && echo x >> config.yml") is None
+
+
+def test_a_docs_name_in_private_or_a_private_name_in_docs_is_no_keel_file(tmp_path):
+    _, store = store_project(tmp_path)
+    assert layout.logical_of(store / "docs" / "config.yml") is None
+    assert layout.logical_of(store / "private" / "specs" / "a.md") is None

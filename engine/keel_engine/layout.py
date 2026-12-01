@@ -249,4 +249,5 @@ def logical_of(path: str | Path) -> str | None:
     parts = rel.parts
     if len(parts) < 3 or parts[1] not in ("docs", "private"):
         return None
-    return "/".join((".keel", *parts[2:]))
+    logical = "/".join((".keel", *parts[2:]))
+    return logical if store_part(logical) == parts[1] else None     # docs/config.yml is no keel file
