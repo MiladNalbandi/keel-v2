@@ -1071,7 +1071,7 @@ function AskView({
             {steps ? ` · ${steps} ${steps === 1 ? "step" : "steps"}` : ""}…
           </span>
           {lastStep && (
-            <span className="lx-step mono"> {lastStep.slice(0, 120)}</span>
+            <>{" "}<span className="lx-step mono">{lastStep.slice(0, 120)}</span></>
           )}
         </p>
       )}

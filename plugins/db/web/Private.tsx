@@ -106,7 +106,7 @@ export function ResultView({ r, compact }: { r: PrivateResult; compact?: boolean
     return (
       <div className="pr-error" role="alert">
         <b>The query failed.</b> {r.error}
-        {r.hint ? <span className="sub"> {r.hint}</span> : null}
+        {r.hint ? <>{" "}<span className="sub">{r.hint}</span></> : null}
       </div>
     );
   }
@@ -293,7 +293,7 @@ export function ResultCard({ pid, block }: KeelbotCardProps) {
         <span className="sub">{id}</span>
       </div>
       {r.error ? (
-        <p className="kb-err" role="alert"><b>{r.error.message}</b>{r.error.hint ? <span className="sub"> {r.error.hint}</span> : null}</p>
+        <p className="kb-err" role="alert"><b>{r.error.message}</b>{r.error.hint ? <>{" "}<span className="sub">{r.error.hint}</span></> : null}</p>
       ) : !r.data ? (
         <span className="sub">Loading the result…</span>
       ) : (

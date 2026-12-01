@@ -303,7 +303,7 @@ describe("model pickers follow the catalog", () => {
     // the effort is a row of choices next to the model (Settings › Models & keys)
     await waitFor(() => expect(within(row).getByRole("group", { name: "Effort" })).toBeInTheDocument());
     expect(within(row).queryByLabelText("Runs on")).not.toBeInTheDocument();
-    expect(within(row).getByTestId("set-reviewer_model-model")).toHaveTextContent("GPT-5.6 Sol");
+    await waitFor(() => expect(within(row).getByTestId("set-reviewer_model-model")).toHaveTextContent("GPT-5.6 Sol"));
   });
 
   it("normalizes the older catalog shape and drops junk; only API lists (#101)", () => {

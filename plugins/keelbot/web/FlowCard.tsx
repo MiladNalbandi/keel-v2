@@ -76,7 +76,7 @@ function FlowOpCard({ pid, body }: { pid: string; body: string }) {
       {effect && <p className={`kb-request${op === "reject" && /^not used/.test(effect.reason) ? " kb-warn" : ""}`} data-testid="kb-plain-effect">
         <span className="sub">{op === "approve" ? "Approve" : "Send back"} here:</span> {effect.does}</p>}
       {op === "mode" && <p className="kb-request"><span className="sub">{spec!.mode}:</span> {MODE_ABOUT[spec!.mode!]}</p>}
-      {err && <p className="kb-err" role="alert"><b>{err.message}</b>{err.hint && <span className="sub"> {err.hint}</span>}</p>}
+      {err && <p className="kb-err" role="alert"><b>{err.message}</b>{err.hint && <>{" "}<span className="sub">{err.hint}</span></>}</p>}
       <AskFixButton what={`KeelBot's flow button "${label}"`} error={err} />
       {done ? (
         <p className="kb-done" role="status">{done}{" "}
@@ -158,7 +158,7 @@ function AnswerFlowCard({ pid, spec, later }: { pid: string; spec: FlowSpec; lat
       {why && <p className="kb-request"><span className="sub">The reason:</span> {why}</p>}
       {needsWhy && <p className="kb-err" role="alert">“{info?.label || choice}” needs a reason: ask KeelBot for one, or answer on the Flow page.</p>}
       {notWaiting && !done && <p className="kb-warn">The flow does not wait for this now ({t?.status ?? "gone"}).</p>}
-      {err && <p className="kb-err" role="alert"><b>{err.message}</b>{err.hint && <span className="sub"> {err.hint}</span>}</p>}
+      {err && <p className="kb-err" role="alert"><b>{err.message}</b>{err.hint && <>{" "}<span className="sub">{err.hint}</span></>}</p>}
       <AskFixButton what={`KeelBot's flow button "${label}"`} error={err} />
       {stale && <p className="kb-warn" role="status">{NOT_SENT_NEW_MESSAGE}</p>}
       {done ? (

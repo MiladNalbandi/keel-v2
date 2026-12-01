@@ -135,7 +135,7 @@ jobs:
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: "21" }
       - uses: actions/setup-node@v7
-        with: { node-version: "20", cache: npm, cache-dependency-path: "web/package-lock.json\ncli/package-lock.json" }
+        with: { node-version: "22", cache: npm, cache-dependency-path: "web/package-lock.json\ncli/package-lock.json" }
       - uses: astral-sh/setup-uv@v7
         with: { enable-cache: true }
       - run: scripts/build-native.sh "$RUNNER_TEMP/dist"
@@ -194,7 +194,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with: { enable-cache: true }
       - uses: actions/setup-node@v7
-        with: { node-version: 20 }
+        with: { node-version: 22 }
       # Like the image: projects run their tests with the system Python (keel keeps its own venv off their PATH),
       # and the demo project's checks run `python -m pytest` for real.
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq python3-pytest python-is-python3
@@ -248,7 +248,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: 20, cache: npm, cache-dependency-path: cli/package-lock.json }
+        with: { node-version: 22, cache: npm, cache-dependency-path: cli/package-lock.json }
       # keel TUI: imports web/src/api.ts and KeelBot's client as they are, so it typechecks against them
       - run: npm ci && npx tsc --noEmit && npm test -- --run && npm run build && node dist/keel-tui.mjs --version
         working-directory: cli
@@ -271,7 +271,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: 20, cache: npm, cache-dependency-path: vscode/package-lock.json }
+        with: { node-version: 22, cache: npm, cache-dependency-path: vscode/package-lock.json }
       - run: npm ci && npm run typecheck && npm test && npm run package
         working-directory: vscode
       - uses: actions/upload-artifact@v7
@@ -286,7 +286,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: 20, cache: npm, cache-dependency-path: web/package-lock.json }
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
       # vitest runs the plugins' web tests too (../plugins/*/web); each plugin's web part builds on its own
       - run: npm ci && npx tsc --noEmit && npm test -- --run && npm run build && npm run build:plugins && npm run build:product
         working-directory: web

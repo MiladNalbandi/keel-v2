@@ -117,9 +117,9 @@ export function Structure({ t, rel, names, onPick, onClose, onFocusColumn }: {
           <section>
             <h4>Keys</h4>
             <ul className="st-list mono">
-              {t.primary_key ? <li><span className="st-kw">primary key</span> ({t.primary_key.columns.join(", ")}){t.primary_key.name ? <span className="st-sub"> {t.primary_key.name}</span> : null}</li>
+              {t.primary_key ? <li><span className="st-kw">primary key</span> ({t.primary_key.columns.join(", ")}){t.primary_key.name ? <>{" "}<span className="st-sub">{t.primary_key.name}</span></> : null}</li>
                 : <li className="st-sub">No primary key.</li>}
-              {(t.uniques ?? []).map((u, i) => <li key={i}><span className="st-kw">unique</span> ({u.columns.join(", ")}){u.name ? <span className="st-sub"> {u.name}</span> : null}</li>)}
+              {(t.uniques ?? []).map((u, i) => <li key={i}><span className="st-kw">unique</span> ({u.columns.join(", ")}){u.name ? <>{" "}<span className="st-sub">{u.name}</span></> : null}</li>)}
               {(t.foreign_keys ?? []).filter((f) => f.missing).map((f, i) => (
                 <li key={`m${i}`}><span className="st-kw">foreign key</span> ({f.columns.join(", ")}) → {f.ref_name} <span className="st-sub">not in the migrations</span></li>
               ))}

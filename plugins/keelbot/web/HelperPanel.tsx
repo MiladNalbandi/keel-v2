@@ -983,7 +983,7 @@ export function HelperPanel({ pid, openFile, selection, onClearSelection, onOpen
             {suggestions.map((sg, i) => (
               <li key={sg.key} role="option" aria-selected={i === pick} className={i === pick ? "on" : ""}
                 onMouseDown={(e) => { e.preventDefault(); choose(sg); }}>
-                <span className="mono">{sg.label}</span>{sg.sub && <span className="hp-sub">{sg.sub}</span>}
+                <span className="mono">{sg.label}</span>{sg.sub && <>{" "}<span className="hp-sub">{sg.sub}</span></>}
               </li>
             ))}
           </ul>

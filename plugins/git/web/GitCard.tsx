@@ -131,7 +131,7 @@ export function GitCard({ pid, block }: KeelbotCardProps) {
       {err && (<>
         <p className="kb-err" role="alert">
           <b>{err.message}</b>
-          {err.hint && <span className="sub"> {err.hint}</span>}
+          {err.hint && <>{" "}<span className="sub">{err.hint}</span></>}
         </p>
           <AskFixButton what={`git: ${label[op]}${op === "switch" ? ` ${spec.branch ?? ""}` : ""}`} error={err} />
       </>)}

@@ -722,7 +722,7 @@ export function DbEditor({
         >
           {test ? testLine(test) : ""}
           {test && !test.ok && test.hint ? (
-            <span className="sub"> {test.hint}</span>
+            <>{" "}<span className="sub">{test.hint}</span></>
           ) : null}
         </span>
         <div className="dbx-actions">

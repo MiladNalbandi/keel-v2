@@ -267,7 +267,7 @@ function Part({ g, p, menu, words, current }: { g: NavGroup; p: NavPart; menu: M
           title={pinned ? "The open page is here, so it stays open" : open ? `Close ${title}` : `Open ${title}`}
           onClick={() => { if (!pinned && !words.length) toggle(p.id, false); }}>
           <span className="wt-car" aria-hidden="true">{open ? "▾" : "▸"}</span>
-          <span className="wt-ht">{title}</span>
+          <span className="wt-ht">{title}</span>{" "}
           {p.fold === "sub" && <span className="wt-n" aria-label={plural(p.items.length, "page")}>{p.items.length}</span>}
         </button>
         {p.fold === "missing" && <WriteMissing pid={pid} ids={p.items.map((i) => i.id)} />}
@@ -295,7 +295,7 @@ function Group({ g, menu, words, here, current = true }: {
         title={pinned ? "The open page is in this group, so it stays open" : open ? `Close ${g.title}` : `Open ${g.title}`}
         onClick={() => { if (!pinned && !searching) toggle(g.id); }}>
         <span className="wt-car" aria-hidden="true">{open ? "▾" : "▸"}</span>
-        <span className="wt-ht">{g.title}</span>
+        <span className="wt-ht">{g.title}</span>{" "}
         <span className="wt-n" aria-label={plural(n, "page")}>{n}</span>
       </button>
       <div id={list} className="wt-list" hidden={!open}>
@@ -556,7 +556,7 @@ function PagePicker(props: MenuProps) {
     }}>
       <button ref={btn} type="button" className="wk-pick-btn" aria-expanded={open} aria-controls="wk-pick-list"
         onClick={() => { if (open && q.trim()) onClear(); setOpen(!open); }}>
-        <span className="lab-s">Page</span>
+        <span className="lab-s">Page</span>{" "}
         <b>{title ?? "Pick a page"}</b>
         <span aria-hidden="true">{open ? "▴" : "▾"}</span>
       </button>

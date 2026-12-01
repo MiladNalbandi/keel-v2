@@ -104,7 +104,7 @@ describe("Marketplace › Rules: the cards", () => {
     const user = userEvent.setup();
     open("#/settings/plugins?tab=market&kind=rules");
     await card("No new dependencies");
-    await user.click(screen.getByRole("button", { name: "Git" }));
+    await user.click(await screen.findByRole("button", { name: "Git" }));
     await waitFor(() => expect(screen.queryByRole("article", { name: "No new dependencies rule pack" })).toBeNull());
     expect(screen.getByRole("article", { name: "Strict git rule pack" })).toBeInTheDocument();
     expect(db.mr.searches.at(-1)?.category).toBe("git");

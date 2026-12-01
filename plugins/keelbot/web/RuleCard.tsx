@@ -33,7 +33,7 @@ export function RuleCard({ pid, body }: { pid: string; body: string }) {
       <CodeBlock text={body} gutter={false} />
       {c && !c.ok && <div className="kb-err" role="alert"><b>keel cannot save it yet:</b>{(c.errors ?? []).map((e) => <div key={e} className="sub">{e}</div>)}</div>}
       {c?.ok && <p className="sub">On the recent tool calls it would have refused {blocked.length} of {c.dry_run?.checked ?? 0}.</p>}
-      {err && <p className="kb-err" role="alert"><b>{err.message}</b>{err.hint && <span className="sub"> {err.hint}</span>}</p>}
+      {err && <p className="kb-err" role="alert"><b>{err.message}</b>{err.hint && <>{" "}<span className="sub">{err.hint}</span></>}</p>}
       <AskFixButton what={`saving the rule pack ${name}`} error={err} />
       {done ? <p className="kb-done" role="status">{done}{" "}<button type="button" className="btn sm" onClick={() => go("rules")}>Open Rules ▸</button></p>
         : <div className="row"><button type="button" className="btn sm primary" disabled={busy || !c?.ok} onClick={() => void save()}>{busy ? "Saving…" : "Save the rule pack"}</button></div>}

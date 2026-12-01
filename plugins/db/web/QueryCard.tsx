@@ -64,7 +64,7 @@ export function QueryCard({ pid, block }: KeelbotCardProps) {
       {err && (<>
         <p className="kb-err" role="alert">
           <b>{err.message}</b>
-          {err.hint && <span className="sub"> {err.hint}</span>}
+          {err.hint && <>{" "}<span className="sub">{err.hint}</span></>}
         </p>
           <AskFixButton what={"KeelBot's database query"} error={err} />
       </>)}

@@ -11,6 +11,18 @@ import * as fx from "./fixtures";
 import { db, server } from "./setup";
 
 const feed = () => screen.findByRole("region", { name: "What happens" });
+// The Flow page is keyed by the project (App.tsx): once the project settles after the first load it mounts again, and a
+// key pressed before that reaches the page that goes away. Wait until the feed is the same element twice in a row.
+async function steadyFeed() {
+  let a = await feed();
+  for (let i = 0; i < 20; i++) {
+    await new Promise((r) => setTimeout(r, 150));
+    const b = await feed();
+    if (b === a) return b;
+    a = b;
+  }
+  return a;
+}
 
 describe("Flow page: the feed (keel 0.28)", () => {
   it("shows one turn per agent call: who, the step, and its work as one line per tool call that opens the full step", async () => {
@@ -96,7 +108,7 @@ describe("Flow page: the feed (keel 0.28)", () => {
 describe("Flow page: rail, Details and keys (keel 0.28)", () => {
   it("D folds the Details drawer to its bar and opens it again; the header button says which", async () => {
     render(<App />);
-    await feed();
+    await steadyFeed();
     const btn = screen.getByRole("button", { name: "Details panel" });
     expect(btn).toHaveAttribute("aria-pressed", "true");
     fireEvent.keyDown(document.body, { key: "d" });
@@ -113,7 +125,7 @@ describe("Flow page: rail, Details and keys (keel 0.28)", () => {
   it("J and K follow the next and the previous step: the feed shows that step, Details its tab", async () => {
     const user = userEvent.setup();
     render(<App />);
-    const f = await feed();
+    const f = await steadyFeed();
     fireEvent.keyDown(document.body, { key: "j" });
     expect(await within(f).findByText("Showing: spec")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Step: spec" })).toHaveAttribute("aria-selected", "true");
@@ -161,7 +173,7 @@ describe("Flow page: rail, Details and keys (keel 0.28)", () => {
   it("Details holds the budget, the criteria and Before ship as tabs", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await feed();
+    await steadyFeed();
     await user.click(screen.getByRole("tab", { name: "Budget" }));
     expect(screen.getByRole("meter", { name: "Tokens used of the cap" })).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Criteria" }));

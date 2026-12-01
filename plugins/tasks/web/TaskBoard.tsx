@@ -64,7 +64,7 @@ function Seg<T extends string>({
           onClick={() => onChange(k)}
         >
           {text}
-          {n !== undefined && <span className="tkn-seg-n"> {n}</span>}
+          {n !== undefined && <>{" "}<span className="tkn-seg-n">{n}</span></>}
         </button>
       ))}
     </div>

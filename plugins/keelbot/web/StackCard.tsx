@@ -33,7 +33,7 @@ export function StackCard({ pid, body }: { pid: string; body: string }) {
       {c && !c.ok && <div className="kb-err" role="alert"><b>keel cannot save it yet:</b>{(c.errors ?? []).map((e) => <div key={e} className="sub">{e}</div>)}</div>}
       {c?.ok && !!c.warnings?.length && <div className="sub">{c.warnings.map((w) => <div key={w}>warning: {w}</div>)}</div>}
       {c?.replaces === "keel" && <p className="sub">keel has a stack called {name}: in this project this one is used in its place.</p>}
-      {err && <p className="kb-err" role="alert"><b>{err.message}</b>{err.hint && <span className="sub"> {err.hint}</span>}</p>}
+      {err && <p className="kb-err" role="alert"><b>{err.message}</b>{err.hint && <>{" "}<span className="sub">{err.hint}</span></>}</p>}
       <AskFixButton what={`saving the stack ${name}`} error={err} />
       {done ? <p className="kb-done" role="status">{done}{" "}<button type="button" className="btn sm" onClick={() => go("stacks")}>Open Stacks ▸</button></p>
         : <div className="row"><button type="button" className="btn sm primary" disabled={busy || !c?.ok} onClick={() => void save()}>{busy ? "Saving…" : "Save the stack"}</button></div>}

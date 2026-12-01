@@ -509,7 +509,7 @@ export function PluginDetailPage({
                               </Pill>
                             ) : null}
                             {x.revoked && typeof x.revoked === "string" && (
-                              <span className="sub"> {x.revoked}</span>
+                              <>{" "}<span className="sub">{x.revoked}</span></>
                             )}
                             {typeof notes === "string" && notes && (
                               <span>{notes}</span>

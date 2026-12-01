@@ -38,8 +38,9 @@ describe("each Settings tab renders with its parts", () => {
 
   it("Models & keys: a row per provider with its key, the models with their effort, this machine", async () => {
     await open("#/settings/models", "Models & keys");
-    const claude = await screen.findByTestId("conn-claude");
-    expect(within(claude).getByText("No API key")).toBeInTheDocument();
+    // the "Checking" placeholder carries the same test id: take the row once the providers have loaded
+    await waitFor(() => expect(within(screen.getByTestId("conn-claude")).getByText("No API key")).toBeInTheDocument());
+    const claude = screen.getByTestId("conn-claude");
     // the row that needs something is open: how agents reach it (the provider's API, no other way) and its key
     expect(within(claude).getByTestId("way-claude")).toHaveTextContent("Anthropic API key");
     expect(within(claude).getByLabelText(/^Anthropic API key/)).toHaveAttribute("id", "key-claude");
