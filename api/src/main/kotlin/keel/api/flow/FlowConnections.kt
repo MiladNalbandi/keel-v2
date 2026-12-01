@@ -45,7 +45,7 @@ class FlowConnections(
 
         fun label(conn: Map<String, Any?>): String {
             if (conn["kind"] == "session") return "Connected session · ${conn["client"] ?: "an MCP client"}"
-            if (conn["kind"] == "legacy" || conn["kind"] == null) return "Several models (started before keel 0.43)"
+            if (conn["kind"] == "legacy" || conn["kind"] == null) return "Several models (started before keel 0.45)"
             val p = conn["provider"] as? String ?: ""
             val m = ((conn["model"] as? Map<*, *>)?.get("model") as? String)?.takeIf { it.isNotBlank() }
             val ep = (conn["endpoint"] as? String)?.let { " · $it" } ?: ""
@@ -104,8 +104,13 @@ class FlowConnections(
 
     /** An API connection; its model: [model] when it is on it, else the provider's default (a local server: none). */
     private fun api(provider: String, endpoint0: String?, model: Model): Map<String, Any?> {
-        // a bare `local` is the one server when there is only one (plan 4.6)
-        val endpoint = endpoint0 ?: if (provider == "local") servers.local().endpoints.singleOrNull()?.name else null
+        // a bare `local` is the one server when there is only one (plan 4.6), else the server the model names; with
+        // several servers and none named, the start is refused (a local connection is always ONE server)
+        val names = if (provider == "local") servers.local().endpoints.map { it.name } else emptyList()
+        val endpoint = endpoint0 ?: if (provider == "local") (names.singleOrNull() ?: endpointOf(model)?.takeIf { it in names }) else null
+        if (provider == "local" && endpoint == null && names.size > 1) throw BadRequest(
+            "Name the local model server this flow runs on: keel has ${names.size} of them.",
+            "Pick one: ${names.joinToString { "local:$it" }} (or save a model with its server: <server>/<model>).")
         if (provider !in API_PROVIDERS) throw BadRequest("keel has no connection called \"$provider\".",
             "One of: ${API_PROVIDERS.joinToString()}, local:<server> or session:<id>.")
         val base = mapOf("kind" to "api", "provider" to provider) + (endpoint?.let { mapOf("endpoint" to it) } ?: emptyMap())
@@ -186,7 +191,7 @@ class FlowConnections(
                 val only = MAPPER.createArrayNode().apply { cfg.path("endpoints").filter { it.path("name").asText() == ep }.forEach { add(it) } }
                 cfg.set<com.fasterxml.jackson.databind.JsonNode>("endpoints", only)
                 out["local"] = MAPPER.writeValueAsString(cfg)
-            }
+            } else out.remove("local")        // a config that does not parse: none of it (never every server's)
         }
         return out
     }

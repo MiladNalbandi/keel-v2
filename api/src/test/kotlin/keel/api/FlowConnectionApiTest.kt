@@ -95,4 +95,26 @@ class FlowConnectionApiTest : ApiTest() {
             delete("/api/providers/local/endpoints/box")
         }
     }
+
+    @Test
+    fun `with several local servers a flow names its server, it never gets all of them`() {
+        val (pid, _) = newProject("conn-local-ambiguous")
+        put("/api/providers/local/endpoints/gpu-box", mapOf("kind" to "ollama", "url" to "http://127.0.0.1:11434")).andExpect(status().isOk)
+        put("/api/providers/local/endpoints/laptop", mapOf("kind" to "ollama", "url" to "http://127.0.0.1:11435")).andExpect(status().isOk)
+        put("/api/providers/local", mapOf("enabled" to true)).andExpect(status().isOk)
+        try {
+            put("/api/projects/$pid/settings", mapOf("default_model" to mapOf("provider" to "local", "mode" to "api", "model" to "qwen3")))
+                .andExpect(status().isOk)
+            val err = post("/api/projects/$pid/flows", mapOf("workflow_id" to "feature", "title" to "x"))
+                .andExpect(status().isBadRequest).json()
+            assertThat(err["error"].asText()).contains("Name the local model server")
+            assertThat(err["hint"].asText()).contains("local:gpu-box").contains("local:laptop")
+            // the Start drawer still opens: the default says to pick a server
+            val got = get("/api/projects/$pid/flow-connections").json()
+            assertThat(got["default"]["not_ready"].asText()).contains("Name the local model server")
+        } finally {
+            delete("/api/providers/local/endpoints/gpu-box")
+            delete("/api/providers/local/endpoints/laptop")
+        }
+    }
 }

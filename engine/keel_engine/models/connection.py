@@ -25,7 +25,7 @@ LABELS = {"claude": "Anthropic", "codex": "OpenAI", "copilot": "GitHub Copilot",
           "local": "Local", "fake": "Fake model"}
 # the key names that carry a provider's login or config: only the connection's own may reach a call
 KEY_NAMES = ("claude", "codex", "copilot", "copilot_login", "vertex", "local")
-LEGACY = {"kind": "legacy", "label": "Several models (started before keel 0.43)"}
+LEGACY = {"kind": "legacy", "label": "Several models (started before keel 0.45)"}
 
 
 class BadConnection(ValueError):
@@ -171,7 +171,7 @@ def parse(value, models: dict | None = None) -> dict:
     k = conn.get("kind") or ("session" if conn.get("session") else "api")
     conn["kind"] = k
     if k == "legacy":
-        raise BadConnection("A new flow cannot start without a connection (legacy is only for flows from before keel 0.43).")
+        raise BadConnection("A new flow cannot start without a connection (legacy is only for flows from before keel 0.45).")
     if k == "session":
         if not str(conn.get("session") or "").strip():
             raise BadConnection("Name the connected session: session:<id>.")
@@ -254,10 +254,13 @@ def dispatch_keys(conn: dict | None, keys: dict | None) -> dict:
         p = (conn or {}).get("provider")
         mine = {p} | ({"copilot_login"} if p == "copilot" else set())
     out = {k: v for k, v in keys.items() if k not in KEY_NAMES or k in mine}
-    if (conn or {}).get("provider") == "local" and conn.get("endpoint") and "local" in out:
+    if (conn or {}).get("provider") == "local" and "local" in out:
         cfg = _local_cfg(keys)
-        eps = [e for e in local_mod.endpoints(cfg) if e["name"] == conn["endpoint"]]
-        out["local"] = json.dumps({**cfg, "endpoints": eps})
+        if conn.get("endpoint"):
+            eps = [e for e in local_mod.endpoints(cfg) if e["name"] == conn["endpoint"]]
+            out["local"] = json.dumps({**cfg, "endpoints": eps})
+        elif len(local_mod.endpoints(cfg)) != 1:
+            out.pop("local")          # #267 no server named among several: none of them (never the whole bundle)
     return out
 
 

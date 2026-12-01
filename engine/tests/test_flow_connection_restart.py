@@ -104,3 +104,86 @@ async def test_a_switch_whose_step_was_left_but_not_checkpointed_survives_a_rest
         assert await switches.active(eng2, tid, "kept") is None and ctx.switch_active == {} and ctx.switch_keys == {}
     finally:
         await eng2.close()
+
+
+async def test_the_saved_first_input_stays_until_a_checkpoint_is_really_there(tmp_path, monkeypatch, repo):
+    eng = Engine(EventBus(), tmp_path / "eng")
+    await eng.open(resume_running=False)
+    try:
+        monkeypatch.setattr(eng, "_launch", lambda t, inp, cfg=None: None)
+        tid = await eng.start_thread(_body(repo))
+        await eng._drop_start(tid)                                   # no checkpoint yet: it stays
+        assert await eng._start_input(tid) is not None
+        monkeypatch.undo()
+        eng._launch(tid, await eng._start_input(tid))                 # now it runs and checkpoints
+        await eng.wait_idle(tid)
+        assert await eng._has_checkpoint(tid) and await eng._start_input(tid) is None
+    finally:
+        await eng.close()
+
+
+async def test_a_stop_after_a_restart_drops_the_saved_answer_and_nothing_runs(tmp_path, monkeypatch, repo):
+    monkeypatch.setattr("keel_engine.runtime.service.CONTINUE_GRACE", 3600)
+    eng = Engine(EventBus(), tmp_path / "eng")
+    await eng.open(resume_running=False)
+    tid = await eng.start_thread(_body(repo))
+    await eng.wait_idle(tid)
+    await eng.close()
+    eng2 = Engine(EventBus(), tmp_path / "eng")
+    await eng2.open(resume_running=True)
+    try:
+        eng2.pending.add(tid)
+        eng2.pending_resume[tid] = {"decision": "approve", "why": "", "payload": {}, "asked": "q", "attempt": "a1"}
+        launched = []
+        monkeypatch.setattr(eng2, "_launch", lambda t, inp, cfg=None: launched.append(t))
+        await eng2.stop(tid)
+        assert tid not in eng2.pending and tid not in eng2.pending_resume
+        await eng2.continue_after_restart(tid, None, str(repo))
+        assert launched == [] and await _status(eng2, tid) == "stopped"
+    finally:
+        await eng2.close()
+
+
+async def test_a_busy_database_at_a_status_write_is_waited_out(tmp_path, monkeypatch, repo):
+    import sqlite3
+
+    eng = Engine(EventBus(), tmp_path / "eng")
+    await eng.open(resume_running=False)
+    try:
+        monkeypatch.setattr(eng, "_launch", lambda t, inp, cfg=None: None)
+        tid = await eng.start_thread(_body(repo))
+        real = eng.conn.execute
+        busy = {"n": 2}
+
+        def execute(sql, *a, **k):
+            if sql.startswith("update keel_threads") and busy["n"]:
+                busy["n"] -= 1
+                raise sqlite3.OperationalError("database is locked")
+            return real(sql, *a, **k)
+        monkeypatch.setattr(eng.conn, "execute", execute)
+        await eng._set_status(tid, "waiting")                        # two "locked" answers, then it is written
+        assert busy["n"] == 0 and await _status(eng, tid) == "waiting"
+    finally:
+        await eng.close()
+
+
+async def test_a_local_connection_is_one_server_never_all_of_them(tmp_path, repo):
+    from keel_engine.models import connection as conn
+
+    two = json.dumps({"enabled": True, "endpoints": [{"name": "gpu-box", "kind": "ollama", "url": "http://a"},
+                                                      {"name": "laptop", "kind": "ollama", "url": "http://b"}]})
+    assert "local" not in conn.dispatch_keys({"kind": "api", "provider": "local"}, {"local": two})
+    one = json.loads(conn.dispatch_keys({"kind": "api", "provider": "local", "endpoint": "laptop"}, {"local": two})["local"])
+    assert [e["name"] for e in one["endpoints"]] == ["laptop"]
+    eng = Engine(EventBus(), tmp_path / "eng")
+    await eng.open(resume_running=False)
+    try:
+        body = {**_body(repo), "connection": "local", "keys": {"local": two},
+                "models": {"default": {"provider": "local", "mode": "api", "model": "qwen3"}}}
+        try:
+            await eng.start_thread(body)
+            raise AssertionError("a local start naming no server among two must be refused")
+        except Exception as exc:  # noqa: BLE001
+            assert "name the local model server" in str(exc), exc
+    finally:
+        await eng.close()

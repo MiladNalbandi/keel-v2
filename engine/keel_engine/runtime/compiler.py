@@ -769,9 +769,10 @@ class Compiler(AgentMixin, FindingsMixin, CodeMixin, GateMixin):
 
     def _switch_of(self, state: FlowState, step: Step) -> dict | None:
         """A person's open one-step switch for this step (runtime/switches.py), or None. Only an approval keel took itself
-        counts: its attempt has keys in ctx.switch_keys (switches.check, or the api again after a restart for an active
-        row). A `switch` in the state from anywhere else (a caller's start data, a checkpoint from before a rewind) is
-        nothing."""
+        counts: its attempt is active in ctx.switch_active (keel_thread_switches: set by switches.check, loaded with the
+        context, reconciled by switches.recover), and its target comes from there. Its keys may be missing (then the
+        call pauses on that target). A `switch` in the state from anywhere else (a caller's start data, a checkpoint
+        from before a rewind) is nothing."""
         sw = (state.get("data") or {}).get("switch")
         if not (isinstance(sw, dict) and sw.get("step") == step.id):
             return None

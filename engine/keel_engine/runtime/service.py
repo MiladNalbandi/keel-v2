@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import time
 import uuid
 from pathlib import Path
@@ -23,6 +24,7 @@ from langgraph.types import Command
 
 from .. import config, extensions, layout, rules
 from ..models import connection as conn_mod
+from ..models import local as local_mod
 from ..events import EventBus
 from ..tools import git, source_ref
 from ..tools import mcp as mcp_tools
@@ -80,6 +82,7 @@ class Engine:
         self._bg: set = set()                      # small background writes (a switch's row closed)
         self._grace: asyncio.Task | None = None
         self._resuming: dict[str, asyncio.Lock] = {}   # one resume at a time per thread (web + MCP, a double click)
+        self._ctx_locks: dict[str, asyncio.Lock] = {}  # #267 one context per thread (Engine._context)
         self._closing = False                     # close() is cancelling the drivers: a flow it cuts off is not a stopped flow
         self.keys: dict[str, dict] = {}
         # 0.18.64 thread -> {MCP server: {NAME: value}}: its MCP servers' env values, in memory only like the logins
@@ -169,28 +172,35 @@ class Engine:
         await self._row(tid)
         if keys:
             await self.set_keys(tid, keys)
-        if tid in self.pending and tid not in self.tasks:
-            self.pending.discard(tid)
-            try:
-                await self.set_root(tid, root)
-            except EngineError as exc:
-                log.warning("not continuing thread %s: %s", tid, exc)
-                await self._set_status(tid, "failed", f"{exc} {exc.hint or ''}".strip())
-                return await self.state(tid)
-            log.info("continuing thread %s after a restart%s", tid, "" if keys else " (no logins sent)")
-            await self._import_legacy_unlocks(tid)
-            resume = self.pending_resume.pop(tid, None)
-            if resume:
-                await self._set_status(tid, "running")
-                (await self._context(tid)).resume_qid = resume.get("asked")
-            inp = Command(resume=resume) if resume else None
-            if inp is None and not await self._has_checkpoint(tid):
-                # #267 cut off while it started: from its saved first input, or (cut off before that) it says so
-                inp = await self._start_input(tid)
-                if inp is None:
-                    await self._set_status(tid, "failed", STARTING_LOST)
+        # #267 one at a time with a stop: a flow stopped after the restart never runs its saved answer
+        async with self._resuming.setdefault(tid, asyncio.Lock()):
+            if tid in self.pending and tid not in self.tasks:
+                self.pending.discard(tid)
+                if (await self._row(tid))["status"] == "stopped":
+                    self.pending_resume.pop(tid, None)
                     return await self.state(tid)
-            self._launch(tid, inp)
+                try:
+                    await self.set_root(tid, root)
+                except EngineError as exc:
+                    log.warning("not continuing thread %s: %s", tid, exc)
+                    await self._set_status(tid, "failed", f"{exc} {exc.hint or ''}".strip())
+                    return await self.state(tid)
+                log.info("continuing thread %s after a restart%s", tid, "" if keys else " (no logins sent)")
+                await self._import_legacy_unlocks(tid)
+                resume = self.pending_resume.pop(tid, None)
+                if resume:
+                    await self._set_status(tid, "running")
+                    (await self._context(tid)).resume_qid = resume.get("asked")
+                inp = Command(resume=resume) if resume else None
+                if await self._has_checkpoint(tid):
+                    await self._drop_start(tid)        # a start row left from before: its checkpoint wins
+                elif inp is None:
+                    # #267 cut off while it started: from its saved first input, or (cut off before that) it says so
+                    inp = await self._start_input(tid)
+                    if inp is None:
+                        await self._set_status(tid, "failed", STARTING_LOST)
+                        return await self.state(tid)
+                self._launch(tid, inp)
         return await self.state(tid)
 
     async def close(self):
@@ -222,18 +232,29 @@ class Engine:
         keys = ["thread_id", "project_id", "workflow_id", "title", "status", "root", "body", "error", "updated_at"]
         return dict(zip(keys, r))
 
+    async def _write(self, sql: str, args: tuple) -> None:
+        """#267 one write and its commit; another connection's write at the same moment ("database is locked") is
+        waited out a few times (a parent and its child flow write at once) instead of killing the run that asked."""
+        for attempt in range(6):
+            try:
+                await self.conn.execute(sql, args)
+                await self.conn.commit()
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc) or attempt == 5:
+                    raise
+                await asyncio.sleep(0.05 * (attempt + 1))
+
     async def _set_status(self, tid: str, status: str, error: str | None = None):
-        await self.conn.execute("update keel_threads set status = ?, error = ?, updated_at = ? where thread_id = ?",
-                                (status, error, _now(), tid))
-        await self.conn.commit()
+        await self._write("update keel_threads set status = ?, error = ?, updated_at = ? where thread_id = ?",
+                          (status, error, _now(), tid))
 
     async def _context(self, tid: str) -> ThreadContext:
         if tid in self.ctxs:
             return self.ctxs[tid]
         # one context per thread: two first calls at once (the graph's and a resume's) must not build two (each awaits
         # before it is stored, and the second would replace the one the graph already uses)
-        locks = self.__dict__.setdefault("_ctx_locks", {})
-        async with locks.setdefault(tid, asyncio.Lock()):
+        async with self._ctx_locks.setdefault(tid, asyncio.Lock()):
             if tid in self.ctxs:
                 return self.ctxs[tid]
             return await self._new_context(tid)
@@ -296,13 +317,9 @@ class Engine:
     async def _drive(self, tid: str, inp, cfg: dict | None):
         ctx = await self._context(tid)
         graph = await self._graph(tid)
-        await self._set_status(tid, "running")
         try:
-            first = True
+            await self._set_status(tid, "running")     # inside: a write that fails is this run's failure, said so
             async for _values in graph.astream(inp, cfg or self._cfg(tid), stream_mode="values"):
-                if first:
-                    first = False
-                    await self._drop_start(tid)     # its first checkpoint is written: the saved start is not needed
                 pass
             snap = await graph.aget_state(self._cfg(tid))
             waiting = self._waiting(snap)
@@ -350,6 +367,7 @@ class Engine:
             ctx.emit("thread.failed", data={"error": f"{type(exc).__name__}: {exc}"[:1000]})
         finally:
             ctx.resume_qid = None        # the answer it carried was used (or the run ended without it)
+            await self._drop_start(tid)  # #267 only when its checkpoint is there
 
     @staticmethod
     def _crash_answer(ctx: ThreadContext, waiting: dict | None, decision: str, payload: dict | None) -> None:
@@ -559,12 +577,16 @@ class Engine:
 
     async def _save_start(self, tid: str, state: dict) -> None:
         kind, blob = self.saver.serde.dumps_typed(state)
-        await self.conn.execute("insert or replace into keel_thread_starts values (?,?,?)", (tid, kind, blob))
-        await self.conn.commit()
+        await self._write("insert or replace into keel_thread_starts values (?,?,?)", (tid, kind, blob))
 
     async def _drop_start(self, tid: str) -> None:
-        await self.conn.execute("delete from keel_thread_starts where thread_id = ?", (tid,))
-        await self.conn.commit()
+        """The saved first input goes only once a checkpoint is really there (a streamed value can come before the
+        checkpoint's write is committed): until then a restart still has something to start from."""
+        try:
+            if await self._has_checkpoint(tid):
+                await self._write("delete from keel_thread_starts where thread_id = ?", (tid,))
+        except Exception:  # noqa: BLE001 - a row left behind is harmless (a checkpoint wins at recovery); never fail a run
+            log.warning("could not drop the saved start of %s", tid, exc_info=True)
 
     async def _start_input(self, tid: str) -> dict | None:
         """The initial state of a thread that has no checkpoint yet (it was cut off while starting), else None."""
@@ -795,6 +817,11 @@ class Engine:
                 ep = (conn["model"].get("model") or "").partition("/")
                 if ep[1] and not conn.get("endpoint"):
                     conn["endpoint"] = ep[0]
+                servers = [e["name"] for e in local_mod.endpoints(local_mod.parse(keys.get("local")))]
+                if not conn.get("endpoint") and len(servers) > 1:
+                    # #267 a local connection is ONE server: several and none named is refused, never all of them
+                    raise conn_mod.BadConnection(f"name the local model server this flow runs on: keel has {len(servers)} "
+                                                 f"of them ({', '.join('local:' + n for n in servers)}).")
                 conn["label"] = conn_mod.label(conn)
             if not body.get("parent") and config.fake() and conn.get("provider") != "fake":
                 conn = {**conn_mod.from_model(conn_mod.FAKE, "KEEL_FAKE"), "asked": conn}
@@ -1273,6 +1300,10 @@ class Engine:
 
     async def stop(self, tid: str) -> dict:
         await self._row(tid)
+        # #267 a flow waiting to be continued after a restart (maybe with a person's saved answer) is not continued
+        async with self._resuming.setdefault(tid, asyncio.Lock()):
+            self.pending.discard(tid)
+            self.pending_resume.pop(tid, None)
         task = self.tasks.get(tid)
         if task:
             task.cancel()

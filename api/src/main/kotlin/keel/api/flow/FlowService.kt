@@ -1116,9 +1116,14 @@ class FlowService(
     fun connectionsFor(pid: String): Map<String, Any?> {
         projects.require(pid)
         val s = settings.effective(pid)
-        val default = conns.resolve(null, null, s.defaultModel, null)
+        // #267 a default that names no server among several: the drawer shows it, not ready, and asks to pick one
+        val (default, why) = try {
+            conns.resolve(null, null, s.defaultModel, null).let { it to conns.notReady(it) }
+        } catch (e: BadRequest) {
+            mapOf<String, Any?>("kind" to "api", "provider" to "local", "label" to "Local (pick a server)") to (e.message + " " + (e.hint ?: "")).trim()
+        }
         return mapOf(
-            "default" to default + ("name" to FlowConnections.name(default)) + ("not_ready" to conns.notReady(default)),
+            "default" to default + ("name" to FlowConnections.name(default)) + ("not_ready" to why),
             "ready" to conns.ready(s.defaultModel, s.localOnly).map { it + ("name" to FlowConnections.name(it)) },
             "agents" to agents.list(pid).filter { it.enabled }.map { mapOf("agent" to it.id, "provider" to it.model.provider, "model" to it.model.model) },
         )
