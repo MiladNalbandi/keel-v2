@@ -10,6 +10,7 @@
 // A part shows the items of its own kinds with its own card (the slot inbox.card: the Tasks plugin's task items).
 // v0.16.0 an agent's (or a workflow's) request to install a plugin is keel's own card: Approve and install, or Deny.
 
+import { ConnectionPick } from "../components/ConnectionPick";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errorParts } from "../api";
 import { ClarifyForm, type ClarifyAnswers } from "../components/ClarifyForm";
@@ -35,7 +36,7 @@ import "../components/inbox.css";
 const KIND_LABEL: Record<string, string> = {
   gate: "gate", clarify: "questions", fix: "needs a fix", crash: "step failed", budget: "budget", dependency: "new dependency",
   permission: "may it run?", "plugin-install": "install request", "stack-setup": "stack setup", "product-jira-send": "send to Jira",
-  session: "session gone",
+  session: "session gone", connection: "connection",
 };
 const kindLabel = (k: string) => KIND_LABEL[k] ?? k;
 /** The pauses keel answers with named choices: a gate, a stuck step (fix), #116 a step that crashed (crash) and, 0.29, a
@@ -94,6 +95,8 @@ function buttonsFor(it: InboxItem): Buttons {
   // #116 the flow doctor's pause for a step that crashed (not an agent step): Retry the step / Stop the flow
   if (it.kind === "crash") return { approve: l.approve ?? "Retry the step", reject: l.reject ?? "Stop the flow", needWhy: false, whyLabel: "Note (optional)" };
   // 0.29 a step that waits for a connected session that is gone: no reason needed to stop
+  // #267 the flow's connection: not connected (try again / stop), or only a person picks another one (ConnectionPick)
+  if (it.kind === "connection") return { approve: l.approve ?? "Try again", reject: l.reject ?? "Stop the flow", needWhy: false, whyLabel: "Note (optional)" };
   if (it.kind === "session") return { approve: l.approve ?? "Keep waiting", reject: l.reject ?? "Stop the flow", needWhy: false, whyLabel: "Note (optional)" };
   if (it.kind === "clarify") return { approve: l.approve ?? "Send my answers", reject: "Send back", needWhy: false, whyLabel: "Anything else the explorer should know (optional)" };
   // a commit check asks whether to escalate; keeping the change flow is a send back, which needs a reason
@@ -217,7 +220,10 @@ function InboxCard({ it, onDone }: { it: InboxItem; onDone: (msg: string) => Pro
   const [choiceForm, setChoiceForm] = useState(0);
 
   // keel 0.18.13 the engine says what each named choice means: one card each (ChoiceForm), its own reason box
-  const info = NAMED.has(it.kind) && it.choice_info?.length ? it.choice_info : null;
+  // #267 the choices only a person makes (switch, move) have their own picker: they need a target
+  const personChoices = it.person_choices ?? [];
+  const named = (it.choice_info ?? []).filter((c) => !personChoices.includes(c.name as "switch" | "move"));
+  const info = NAMED.has(it.kind) && named.length ? named : null;
   const act = async (decision: "approve" | "reject", payload?: Record<string, unknown>, msg?: string, said = why) => {
     // a gate's exit named "reject" sends back too: the engine wants the reason for it as well
     if ((decision === "reject" && b.needWhy || (payload?.choice === "reject" && !info)) && !said.trim()) {
@@ -268,7 +274,7 @@ function InboxCard({ it, onDone }: { it: InboxItem; onDone: (msg: string) => Pro
     }
   };
 
-  const choices = it.choices ?? [];
+  const choices = (it.choices ?? []).filter((c) => !personChoices.includes(c as "switch" | "move"));
   return (
     <article className={`inbox-item k-${it.kind}`} aria-labelledby={hid} data-testid="inbox-item" data-key={keyOf(it)} tabIndex={-1}>
       <div className="inbox-meta">
@@ -300,6 +306,10 @@ function InboxCard({ it, onDone }: { it: InboxItem; onDone: (msg: string) => Pro
         <ChoiceForm key={choiceForm} id={hid} choices={info} busy={busy} draft={place} sendKey="A"
           onSend={(choice, said) => act("approve", { choice }, `${it.project_name}: ${info.find((c) => c.name === choice)?.label || choice}.`, said)} />
       )}
+      {personChoices.length > 0 && (
+        <ConnectionPick ask={it} pid={it.project_id} busy={busy} goldfish={/goldfish/i.test(it.title)}
+          onSend={(payload, label) => void act("approve", payload, `${it.project_name}: ${label}.`)} />
+      )}
       <div className="row inbox-actions">
         {info ? null : NAMED.has(it.kind) && choices.length ? (
           <>
@@ -311,7 +321,7 @@ function InboxCard({ it, onDone }: { it: InboxItem; onDone: (msg: string) => Pro
           </>
         ) : (
           <>
-            {it.options.includes("approve") && <button className="btn warn sm" type="button" disabled={busy} aria-keyshortcuts="A" onClick={() => act("approve")}>{b.approve} <Key k="A" /></button>}
+            {it.options.includes("approve") && !(it.kind === "connection" && personChoices.length) && <button className="btn warn sm" type="button" disabled={busy} aria-keyshortcuts="A" onClick={() => act("approve")}>{b.approve} <Key k="A" /></button>}
             {it.options.includes("reject") && <button className="btn sm" type="button" disabled={busy} aria-keyshortcuts="R" onClick={() => act("reject")}>{b.reject} <Key k="R" /></button>}
           </>
         )}

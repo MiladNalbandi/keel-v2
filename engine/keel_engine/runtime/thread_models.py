@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from .. import agent_names
+from ..models import connection as conn_mod
 from ..workflows.model import Workflow
 from . import review_config
 
@@ -33,6 +34,26 @@ def static_model(models: dict | None, step, agent: str) -> dict | None:
     if step is not None and step.model and step.model != "default" and step.model in models:
         return models[step.model]
     return agent_names.lookup(models, agent) or models.get("default")
+
+
+def pin(connection: dict | None, m: dict | None, switch: dict | None = None) -> tuple[dict | None, str | None]:
+    """#267 the model a call of this flow really gets, and what it replaced ("<provider> · <model>") or None. Pure: it
+    never raises and never asks (escalation may call it to look at a candidate).
+
+    legacy: the model as it is. On the connection: as it is. On another connection, or none: the connection's model
+    (never the fake model). A session connection: None (keel's own agent has no model there), unless a person's open
+    switch for this step (`switch` {to: connection}) gives the target's model."""
+    if conn_mod.is_legacy(connection):
+        return m, None
+    if conn_mod.is_session(connection):
+        target = (switch or {}).get("to")
+        if not target:
+            return None, None
+        connection = target
+    if m and conn_mod.same(connection, m):
+        return m, None
+    own = conn_mod.own_model(connection)
+    return own, (conn_mod.model_label(m) if m else None)
 
 
 def agent_steps(wf: Workflow) -> list:
@@ -93,11 +114,16 @@ def shown_model(models: dict | None, step, agent: str, root: str | None) -> dict
     return m
 
 
-def view(models: dict, picks: dict, wf: Workflow, root: str | None = None) -> dict[str, Any]:
+def view(models: dict, picks: dict, wf: Workflow, root: str | None = None, connection: dict | None = None) -> dict[str, Any]:
     """The flow's model table: the default, each agent's entry, each step's model now and which ones the person picked
-    for this flow."""
-    steps = [{"id": s.id, "name": s.name, "agent": s.agent, "phase": s.phase or "none",
-              "model": shown_model(models, s, s.agent or "", root),
-              "picked": step_key(s.id) in (picks or {}) or agent_names.canonical(s.agent) in (picks or {})}
-             for s in agent_steps(wf)]
-    return {"models": dict(models or {}), "picks": sorted((picks or {}).keys()), "steps": steps}
+    for this flow. #267 each step's model is the one the flow's connection gives it (pin), with what it replaced."""
+    steps = []
+    for s in agent_steps(wf):
+        shown, was = pin(connection, shown_model(models, s, s.agent or "", root))
+        steps.append({"id": s.id, "name": s.name, "agent": s.agent, "phase": s.phase or "none", "model": shown,
+                      **({"pinned_from": was} if was else {}),
+                      "picked": step_key(s.id) in (picks or {}) or agent_names.canonical(s.agent) in (picks or {})})
+    out = {"models": dict(models or {}), "picks": sorted((picks or {}).keys()), "steps": steps}
+    if connection is not None:
+        out["connection"] = {**connection, "label": conn_mod.label(connection)}
+    return out

@@ -26,6 +26,9 @@ data class StartFlow(
     val request: String? = null,
     /** Flow inputs the workflow reads from its state data: review {lens, base}, fix {no_gates}, ... */
     val options: Map<String, Any?>? = null,
+    /** #267 the one connection the flow runs on: claude | codex | copilot | vertex | local:<server> | fake |
+     *  session:<id>, or the object; null: the session the options name, else the project default's provider. */
+    val connection: Any? = null,
     /** v0.4.1: manual | important | auto | readonly for this flow (default: the project's run_mode setting). */
     val runMode: String? = null,
     /** 0.40 (#201) normal | safety-only for this flow (default: the project's rules_mode setting). */
@@ -69,6 +72,10 @@ data class ThreadModelBody(val agent: String? = null, val step: String? = null, 
 @RequestMapping("/api")
 class FlowController(private val flows: FlowService) {
 
+    /** #267 the connections a flow of this project may run on (the Start drawer's Run with). */
+    @GetMapping("/projects/{pid}/flow-connections")
+    fun connections(@PathVariable pid: String): Map<String, Any?> = flows.connectionsFor(pid)
+
     @GetMapping("/projects/{pid}/flow")
     fun flow(@PathVariable pid: String): FlowView = flows.flow(pid)
 
@@ -76,7 +83,7 @@ class FlowController(private val flows: FlowService) {
     fun start(@PathVariable pid: String, @RequestBody body: StartFlow): JsonNode =
         flows.start(pid, body.workflowId, body.title, body.acs, FlowCap(body.capTokens, body.onCap, body.runMode, body.rulesMode), body.allowFake, body.allowDirty,
             body.request, clientOptions(body.options), body.where, branch = when (body.branch) { "continue", "new" -> body.branch; else -> DEFAULT_BRANCH },
-            force = body.force, base = body.base)
+            force = body.force, base = body.base, connection = body.connection)
 
     /** 0.21.0 only the Slack plugin says a flow came from Slack, and from whom: a client of this route cannot claim that in a flow's record. */
     private fun clientOptions(options: Map<String, Any?>?): Map<String, Any?>? =
@@ -128,7 +135,7 @@ class FlowController(private val flows: FlowService) {
     fun resume(@PathVariable tid: String, @RequestBody body: Resume, request: jakarta.servlet.http.HttpServletRequest): JsonNode {
         val level = request.getAttribute(keel.api.mcp.McpLevelGuard.LEVEL_ATTR)
         if (level != null && level != "admin") flows.requirePerson(tid)
-        return flows.resume(tid, body.decision, body.why, body.payload)
+        return flows.resume(tid, body.decision, body.why, body.payload, person = keel.api.auth.LocalAuth.isPerson(request))
     }
 
     /** 0.18.74 a stopped flow you finished yourself: commit the folder's changes, mark criteria done, end it as done. */

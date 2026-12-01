@@ -89,6 +89,10 @@ class ScriptedModel:
 
 def scripted(monkeypatch, script=None) -> ScriptedModel:
     monkeypatch.setenv("KEEL_FAKE", "0")
+    # #267 a flow calls a model only on a connected connection: the scripted API stands in for each provider's, so
+    # each counts as connected (a test about a missing key removes its variable)
+    for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GITHUB_TOKEN"):
+        monkeypatch.setenv(name, "scripted")
     sm = ScriptedModel(script)
     monkeypatch.setattr(providers, "resolve", sm.resolve)
     real_run = HarnessRunner.run

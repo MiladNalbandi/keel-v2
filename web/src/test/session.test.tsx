@@ -2,10 +2,10 @@
 // offers "Run with: Connected session" only while one is connected; the Flow page's feed shows the session (client,
 // since, last seen), the work order as a turn and the session's todo list live; Help › Start here says how to connect.
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { SessionsView, ThreadState, Workflow } from "../api";
 import { App } from "../App";
 import { SESSION_SENTENCE } from "../components/Session";
@@ -50,13 +50,15 @@ describe("Start a flow: Run with (0.29)", () => {
     const d = await openStart();
     await user.selectOptions(await within(d).findByLabelText("Workflow"), "harness");
     const run = await within(d).findByLabelText("Run with");
-    expect(run).toHaveValue("keel");
-    expect(within(run).getByRole("option", { name: "keel's harness · API key" })).toBeInTheDocument();
-    expect(within(run).getByRole("option", { name: "Connected session · none connected now" })).toBeDisabled();
+    // #267 the project default's connection is picked; no session is offered while none is connected
+    await waitFor(() => expect(run).toHaveValue("fake"));
+    expect(within(run).getByRole("option", { name: "Fake model · fake (project default)" })).toBeInTheDocument();
+    expect(within(run).queryByRole("option", { name: /Connected session/ })).toBeNull();
     expect(within(d).getByTestId("sf-session-how")).toHaveTextContent(SESSION_SENTENCE);
-    // a flow that the harness does not stand in for has no choice
+    // #267 every flow has Run with; a flow that the harness does not stand in for offers no session
     await user.selectOptions(within(d).getByLabelText("Workflow"), "init");
-    expect(within(d).queryByLabelText("Run with")).toBeNull();
+    expect(within(d).getByLabelText("Run with")).toHaveValue("fake");
+    expect(within(d).queryByTestId("sf-session-how")).toBeNull();
   });
 
   it("with a connected session it names the client and since when, and starts the harness flow with runner session", async () => {
@@ -65,15 +67,16 @@ describe("Start a flow: Run with (0.29)", () => {
     const d = await openStart();
     await user.selectOptions(await within(d).findByLabelText("Workflow"), "harness");
     const run = await within(d).findByLabelText("Run with");
-    await waitFor(() => expect(within(run).getByRole("option", { name: "Connected session · claude-code" })).toBeEnabled());
-    await user.selectOptions(run, "session");
+    await waitFor(() => expect(within(run).getByRole("option", { name: "Connected session · claude-code (s-1)" })).toBeEnabled());
+    await user.selectOptions(run, "session:s-1");
     expect(within(d).getByTestId("sf-session")).toHaveTextContent(/claude-code connected since \d\d:\d\d · last seen 4 s ago/);
     expect(within(d).getByTestId("sf-session-note")).toHaveTextContent("done by claude-code");
     await user.type(within(d).getByLabelText("What to build"), "Show each owner's name on the pet page");
     await user.click(within(d).getByRole("button", { name: "Start flow" }));
     await waitFor(() => expect(starts()).toHaveLength(1));
-    const body = starts()[0].body as { workflow_id: string; options: Record<string, unknown> };
+    const body = starts()[0].body as { workflow_id: string; connection: string; options: Record<string, unknown> };
     expect(body.workflow_id).toBe("harness");
+    expect(body.connection).toBe("session:s-1");
     expect(body.options).toEqual({ runner: "session", session: "s-1", session_client: "claude-code" });
   });
 
@@ -82,15 +85,49 @@ describe("Start a flow: Run with (0.29)", () => {
     db.sessions.yegi = { ...structuredClone(connected), project: "yegi" };
     const d = await openStart();
     const run = await within(d).findByLabelText("Run with");          // feature is the default workflow
-    expect(within(run).getByRole("option", { name: "keel's feature flow · API key" })).toBeInTheDocument();
-    await waitFor(() => expect(within(run).getByRole("option", { name: "Connected session · claude-code" })).toBeEnabled());
-    await user.selectOptions(run, "session");
+    expect(await within(run).findByRole("option", { name: "Fake model · fake (project default)" })).toBeInTheDocument();
+    await waitFor(() => expect(within(run).getByRole("option", { name: "Connected session · claude-code (s-1)" })).toBeEnabled());
+    await user.selectOptions(run, "session:s-1");
     await user.type(within(d).getByLabelText("What to build"), "Show each owner's name on the pet page");
     await user.click(within(d).getByRole("button", { name: "Start flow" }));
     await waitFor(() => expect(starts()).toHaveLength(1));
     const body = starts()[0].body as { workflow_id: string; options: Record<string, unknown> };
     expect(body.workflow_id).toBe("harness");
     expect(body.options).toMatchObject({ runner: "session", intent: "feature", requested_workflow: "feature" });
+  });
+
+  it("#267 a workflow the session cannot do keeps the session pick and blocks Start; back to one it can, the pick is there", async () => {
+    const user = userEvent.setup();
+    db.sessions.yegi = { ...structuredClone(connected), project: "yegi" };
+    const d = await openStart();
+    await user.selectOptions(await within(d).findByLabelText("Workflow"), "harness");
+    const run = await within(d).findByLabelText("Run with");
+    await waitFor(() => expect(within(run).getByRole("option", { name: "Connected session · claude-code (s-1)" })).toBeEnabled());
+    await user.selectOptions(run, "session:s-1");
+    await user.selectOptions(within(d).getByLabelText("Workflow"), "init");
+    expect(within(d).getByLabelText("Run with")).toHaveValue("session:s-1");
+    expect(within(d).getByTestId("sf-session-mismatch")).toHaveTextContent("cannot run on a connected session");
+    expect(within(d).getByRole("button", { name: "Start flow" })).toBeDisabled();
+    await user.selectOptions(within(d).getByLabelText("Workflow"), "harness");
+    expect(within(d).getByLabelText("Run with")).toHaveValue("session:s-1");
+    expect(within(d).queryByTestId("sf-session-mismatch")).toBeNull();
+    expect(within(d).getByRole("button", { name: "Start flow" })).toBeEnabled();
+  });
+
+  it("#267 a picked session that disconnects stays picked and blocks Start; it never switches by itself", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    db.sessions.yegi = { ...structuredClone(connected), project: "yegi" };
+    const d = await openStart();
+    const run = await within(d).findByLabelText("Run with");
+    await waitFor(() => expect(within(run).getByRole("option", { name: "Connected session · claude-code (s-1)" })).toBeEnabled());
+    await user.selectOptions(run, "session:s-1");
+    db.sessions.yegi = { ...structuredClone(connected), project: "yegi", connected: null, sessions: [] };
+    await act(async () => { vi.advanceTimersByTime(16_000); });  // the next look at the sessions
+    expect(await within(d).findByTestId("sf-session-gone")).toHaveTextContent("is not connected now");
+    expect(run).toHaveValue("session:s-1");
+    expect(within(d).getByRole("button", { name: "Start flow" })).toBeDisabled();
   });
 });
 

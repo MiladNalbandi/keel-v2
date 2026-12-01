@@ -26,10 +26,14 @@ class Open(BaseModel):
     project: str
     client: str | None = None
     folder: str | None = None
+    secret: str | None = None      # #267 the MCP server's secret: the session proves who it is with it
+
+
+SECRET = "x-keel-session"          # #267 every later call sends the secret in this header
 
 
 class Report(BaseModel):
-    session: str
+    session: str | None = None
     plan: str | None = None
     summary: str | None = None
     status: str | None = None
@@ -47,24 +51,26 @@ async def get_sessions(request: Request, project: str):
 
 @router.post("/sessions/open")
 async def post_open(body: Open, request: Request):
-    return session_service.open_session(_engine(request), body.project, body.client, body.folder)
+    return session_service.open_session(_engine(request), body.project, body.client, body.folder, body.secret)
 
 
 @router.post("/sessions/{sid}/next")
 async def post_next(sid: str, request: Request):
-    return await session_service.next_order(_engine(request), sid)
+    return await session_service.next_order(_engine(request), sid, request.headers.get(SECRET))
 
 
 @router.post("/sessions/flows/{tid}/plan")
 async def post_plan(tid: str, body: Report, request: Request):
-    return await session_service.report(_engine(request), tid, body.session, "plan", body.model_dump())
+    return await session_service.report(_engine(request), tid, body.session, "plan", body.model_dump(),
+                                        request.headers.get(SECRET))
 
 
 @router.post("/sessions/flows/{tid}/todo")
 async def post_todo(tid: str, body: Report, request: Request):
-    return await session_service.todo(_engine(request), tid, body.session, body.todos)
+    return await session_service.todo(_engine(request), tid, body.session, body.todos, request.headers.get(SECRET))
 
 
 @router.post("/sessions/flows/{tid}/done")
 async def post_done(tid: str, body: Report, request: Request):
-    return await session_service.report(_engine(request), tid, body.session, "done", body.model_dump())
+    return await session_service.report(_engine(request), tid, body.session, "done", body.model_dump(),
+                                        request.headers.get(SECRET))

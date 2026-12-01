@@ -11,6 +11,7 @@ from . import agent_knowledge, blockers as push_gates, clarify, session_steps, f
 from .. import addons, agent_names, extensions, models, rules
 from ..flowdoctor import repair as doctor
 from ..models import catalog
+from ..models import connection as conn_mod
 from ..models.base import AgentRequest, AgentResult
 from ..models.stream import DeltaThrottle
 from ..tools import git, guard, mcp
@@ -84,7 +85,8 @@ class AgentMixin:
         ctx = self.ctx
         phase = state["phase"]
         ac = _c._ac(state) if step.per_ac else None
-        model = self._model(state, step, agent)
+        model, pinned_from = self._model_full(state, step, agent)
+        model, call_keys = self._dispatch(state, step, model)      # #267 before anything else of this call
         call_id = uuid.uuid4().hex
         # `root: item` (a parallel step): this agent works in its item's folder, read only (another project, e.g. one
         # repo of a product); otherwise in the thread's folder.
@@ -101,7 +103,10 @@ class AgentMixin:
         wanted = mcp.parse_allow(allow)
         servers = extensions.servers()
         mine = [n for n in extensions.enabled(ctx.settings) if servers.get(n) in wanted]
-        plugin_key = extensions.open_call(project=ctx.project_id, root=root, keys=ctx.keys, plugins=mine,
+        # #267 a plugin call gets the flow's keys scoped like a model call: no other provider's login, and for a local
+        # connection only its own server's config
+        plugin_key = extensions.open_call(project=ctx.project_id, root=root, keys=conn_mod.dispatch_keys(ctx.connection, ctx.keys),
+                                          plugins=mine,
                                           who=f"agent:{agent}", bus=ctx.bus, thread=ctx.thread_id) if mine else None
         if plugin_key:
             specs += extensions.server_specs(mine, plugin_key)
@@ -140,7 +145,8 @@ class AgentMixin:
         ctx.emit("agent.started", step=step.id, call_id=call_id, data={
             "agent": agent, "provider": model["provider"], "model": model.get("model"), "mode": model.get("mode"),
             "effort": catalog.effort_for(model), "phase": phase, "ac": (ac or {}).get("id"), "index": index,
-            "rules": rules.rules_mode(cfg), **({"item": item["id"]} if item else {})})
+            "rules": rules.rules_mode(cfg), **({"item": item["id"]} if item else {}),
+            **self._connection_line(state, step, pinned_from)})
         counter = {"n": 0}
 
         # Agent memory: the same step again (restart, try again, send-back) continues this agent's own session.
@@ -292,8 +298,8 @@ class AgentMixin:
             req = AgentRequest(agent=agent, system=prompts.system_prompt(agent, ctx.skills), prompt=prompt, root=root,
                                phase=phase, model=model, toolbox=toolbox, ac=ac, acs=state.get("acs") or [], title=ctx.title,
                                step_name=step.name, index=index, feedback=state.get("feedback"), mcp_specs=mcp_specs,
-                               tools_allow=tools_allow, key=models.key_for(model["provider"], ctx.keys), workdir=tmp,
-                               keys=dict(ctx.keys), section=section, session=session, resume=resuming,
+                               tools_allow=tools_allow, key=models.key_for(model["provider"], call_keys), workdir=tmp,
+                               keys=dict(call_keys), section=section, session=session, resume=resuming,
                                on_session=(lambda sid: mem.set_session(key, sid)) if mem else None, thread=ctx.thread_id,
                                knowledge=know, item=item, asked_at=asked_at)
             # 0.18.64 the exact prompt this call got, kept with the job (api events, GET /jobs/{id}/prompt, the MCP tool
@@ -588,7 +594,8 @@ class AgentMixin:
             try:
                 outs = await asyncio.gather(*[one(n, a, k) for n, (a, k) in enumerate(calls)], *[lane(c) for c in code_lanes], return_exceptions=True)
                 for o in outs:
-                    if isinstance(o, (asyncio.CancelledError, GraphBubbleUp)):
+                    # #267 a connection that is not there wins over another agent's failure: the flow pauses on it
+                    if isinstance(o, (asyncio.CancelledError, GraphBubbleUp, conn_mod.NotConnected, conn_mod.NeedsSwitch)):
                         raise o
                 failed = [o for o in outs if isinstance(o, BaseException)]
                 if failed:

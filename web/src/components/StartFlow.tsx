@@ -1,7 +1,7 @@
 // "Start a flow" drawer: pick the project and workflow, say what to build, and see the estimate before it starts.
 
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError, errorParts, type CapsLeft, type Estimate, type FolderActivity, type FlowWhere, type OnCap, type RulesMode, type RunMode, type StartCheck, type TaskOwner, type Workflow } from "../api";
+import { api, ApiError, errorParts, type CapsLeft, type Estimate, type FlowConnections, type FolderActivity, type FlowWhere, type OnCap, type RulesMode, type RunMode, type StartCheck, type TaskOwner, type Workflow } from "../api";
 import { kfmt, parseTokens, usd } from "../format";
 import { go, useApp } from "../state";
 import { settingsHash } from "../routes";
@@ -111,9 +111,36 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
   const sessionFit = wid === "harness" || (Object.prototype.hasOwnProperty.call(HARNESS_INTENTS, wid) && !!wfs?.some((w) => w.id === "harness"));
   const sessions = useSessions(sessionFit && p ? p : null);
   const connected = sessions.data?.connected ?? null;
-  const [runWith, setRunWith] = useState<"keel" | "session">("keel");
-  const bySession = sessionFit && runWith === "session" && !!connected;
-  useEffect(() => { if (!connected && runWith === "session") setRunWith("keel"); }, [connected, runWith]);
+  // #267 Run with: the ONE connection the flow runs on, for every flow. Each API connection that is set up (a provider,
+  // or each local server), each connected session of the project (session-fit flows), the fake model only when it is
+  // the project's default or the demo. Default: the project default's connection. A picked session that disconnects
+  // stays picked: the form never switches to another connection by itself, Start says why it cannot start.
+  const [conns, setConns] = useState<FlowConnections | null>(null);
+  const [runOn, setRunOn] = useState<string | null>(null);
+  useEffect(() => {
+    setConns(null);
+    setRunOn(null);
+    if (!p) return;
+    let gone = false;
+    api.flowConnections(p).then((c) => { if (!gone) setConns(c); }, () => undefined);
+    return () => { gone = true; };
+  }, [p]);
+  const picked = runOn ?? conns?.default.name ?? null;
+  const pickedSession = picked?.startsWith("session:") ? picked.slice("session:".length) : null;
+  // the session the person picked, as keel sees it now (null: keel does not see it any more)
+  const sessionList = [...(sessions.data?.sessions ?? []), ...(connected && !sessions.data?.sessions.some((x) => x.id === connected.id) ? [connected] : [])];
+  const pickedPresence = pickedSession ? sessionList.find((x) => x.id === pickedSession) ?? null : null;
+  const sessionGone = !!pickedSession && (!pickedPresence || !pickedPresence.connected);
+  const bySession = sessionFit && !!pickedSession;
+  // a session pick on a flow that cannot run on a session (the person changed the flow): the pick stays, Start waits
+  // until the person picks another connection or a flow the session can do (keel never switches by itself)
+  const sessionMismatch = !!pickedSession && !sessionFit;
+  const apiConns = conns ? [...conns.ready, ...(conns.ready.some((c) => c.name === conns.default.name) ? [] : [conns.default])] : [];
+  const pickedApi = !pickedSession ? apiConns.find((c) => c.name === picked) ?? null : null;
+  // the agents of this flow whose own model is on another connection: in this flow they run on the connection's model
+  const shown = pickedApi?.model ?? model;
+  const flowAgents = new Set((wfs?.find((w) => w.id === wid)?.steps ?? []).map((st) => (st as { agent?: string }).agent).filter(Boolean));
+  const offConn = pickedApi && conns ? conns.agents.filter((a) => flowAgents.has(a.agent) && !onConn(pickedApi, a)) : [];
 
   useEffect(() => {
     setCheck(null);
@@ -229,8 +256,16 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
     try {
       const capTokens = parseTokens(cap);
       // 0.29 the connected session does the harness flow; a build flow runs as the harness flow with its intent
-      const session = bySession && connected ? {
-        runner: "session", session: connected.id, session_client: connected.client,
+      if (sessionMismatch) {
+        setErr({ message: `The ${wid} workflow cannot run on a connected session.`, hint: "Pick another connection in Run with, or another workflow." });
+        return;
+      }
+      if (bySession && sessionGone) {
+        setErr({ message: "The connected session you picked is not connected now.", hint: "Connect it again, or pick another connection in Run with." });
+        return;
+      }
+      const session = bySession && pickedSession ? {
+        runner: "session", session: pickedSession, session_client: pickedPresence?.client ?? connected?.client,
         ...(wid !== "harness" ? { intent: HARNESS_INTENTS[wid], requested_workflow: wid } : {}),
       } : null;
       const state = await api.startFlow(p, {
@@ -251,6 +286,8 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
         ...(where !== "auto" ? { where } : inWorktree && !folderBusy ? { where: "worktree" as const } : {}),
         ...(!inWorktree && offBase ? { branch: branchMode } : {}),
         ...(force ? { force: true } : {}),
+        // #267 the flow runs only on this connection (none picked yet: the api takes the project default's)
+        ...(picked ? { connection: picked } : {}),
       });
       if (p !== pid) setProjectId(p);
       await reloadProjects();
@@ -285,7 +322,8 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
     <Drawer title="Start a flow" onClose={onClose}
       footer={<>
         <button className="btn" type="button" onClick={onClose}>Cancel</button>
-        <button className="btn primary" type="button" onClick={() => void start()} disabled={busy || init.busy || !wid || !p}>{busy ? "Starting…" : "Start flow"}</button>
+        <button className="btn primary" type="button" onClick={() => void start()} disabled={busy || init.busy || !wid || !p || (bySession && sessionGone) || sessionMismatch}
+          title={sessionMismatch ? "This workflow cannot run on the connected session you picked" : bySession && sessionGone ? "The connected session you picked is not connected now" : undefined}>{busy ? "Starting…" : "Start flow"}</button>
       </>}>
       <div className="field">
         <label htmlFor="sf-p">Project</label>
@@ -304,31 +342,55 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
           ))}
         </select>
       </div>
-      {sessionFit && (
-        <div className="field" data-testid="sf-runwith">
-          <label htmlFor="sf-run">Run with</label>
-          <select id="sf-run" value={bySession ? "session" : "keel"} onChange={(e) => setRunWith(e.target.value as "keel" | "session")}>
-            <option value="keel">{wid === "harness" ? "keel's harness · API key" : `keel's ${wid} flow · API key`}</option>
-            <option value="session" disabled={!connected}>
-              {connected ? `Connected session · ${connected.client}` : "Connected session · none connected now"}
-            </option>
-          </select>
-          {bySession && connected ? (
-            <span className="hint" data-testid="sf-session">
-              <b>{connected.client}</b> connected {sinceWords(connected.connected_since)} · {seenWords(connected)}. It does the harness
-              flow{wid !== "harness" ? ` for this ${wid}` : ""} (plan, you approve, build) with its own login and tools: no API tokens for
-              its steps. It runs its own tools, so keel checks the change after each step, runs the tests and makes the commits.
-            </span>
-          ) : !connected ? (
-            <span className="hint" data-testid="sf-session-how">
-              No session is connected. To use your own Claude Code or OpenCode: add keel's MCP server (<span className="mono">keel2 mcp --write</span>)
-              and tell it “{SESSION_SENTENCE}” <a href="#/help">How to connect</a>
-            </span>
-          ) : (
-            <span className="hint">keel's own agents work on the model's API with your API key.</span>
-          )}
-        </div>
-      )}
+      <div className="field" data-testid="sf-runwith">
+        <label htmlFor="sf-run">Run with</label>
+        <select id="sf-run" value={picked ?? ""} onChange={(e) => setRunOn(e.target.value)} disabled={!conns && !sessionFit}>
+          {!picked && <option value="">{conns ? "Pick a connection" : "Loading the connections…"}</option>}
+          {apiConns.filter((c) => c.provider !== "fake" || c.name === conns?.default.name || isDemo).map((c) => (
+            <option key={c.name} value={c.name}>
+              {c.label}{c.name === conns?.default.name && conns?.default.not_ready ? " · not connected" : ""}{c.name === conns?.default.name ? " (project default)" : ""}
+            </option>))}
+          {sessionFit && sessionList.filter((x) => (x.connected && x.bindable !== false) || x.id === pickedSession).map((x) => (
+            <option key={x.id} value={`session:${x.id}`}>
+              Connected session · {x.client}{x.folder ? ` · ${x.folder}` : ""} ({x.id.slice(0, 8)}){x.connected ? "" : " · not connected"}
+            </option>))}
+          {!sessionFit && pickedSession && (
+            <option value={`session:${pickedSession}`}>Connected session ({pickedSession.slice(0, 8)}) · not for this workflow</option>)}
+          {sessionFit && pickedSession && !pickedPresence && (
+            <option value={`session:${pickedSession}`}>Connected session ({pickedSession.slice(0, 8)}) · not connected</option>)}
+        </select>
+        {sessionMismatch ? (
+          <span className="hint err" role="alert" data-testid="sf-session-mismatch">
+            The {wid} workflow cannot run on a connected session. keel does not switch to another connection by itself:
+            pick another connection here, or a workflow the session can do.
+          </span>
+        ) : bySession && sessionGone ? (
+          <span className="hint err" role="alert" data-testid="sf-session-gone">
+            The connected session you picked ({pickedSession!.slice(0, 8)}) is not connected now. keel does not switch to another
+            connection by itself: connect it again, or pick another one here.
+          </span>
+        ) : bySession && pickedPresence ? (
+          <span className="hint" data-testid="sf-session">
+            <b>{pickedPresence.client}</b> connected {sinceWords(pickedPresence.connected_since)} · {seenWords(pickedPresence)}. It does the harness
+            flow{wid !== "harness" ? ` for this ${wid}` : ""} (plan, you approve, build) with its own login and tools: no API tokens for
+            its steps. It runs its own tools, so keel checks the change after each step, runs the tests and makes the commits.
+          </span>
+        ) : pickedApi ? (
+          <span className="hint" data-testid="sf-conn">
+            {pickedApi.name === conns?.default.name && conns?.default.not_ready
+              ? <span className="err">{conns.default.not_ready} Set it up in Settings › Models &amp; keys, or pick another connection.</span>
+              : <>Every step of this flow runs on <b>{pickedApi.label}</b> and nowhere else; if it stops being connected, the flow waits and asks you.</>}
+            {offConn.length > 0 && <> {offConn.length} agent{offConn.length === 1 ? " has its" : "s have their"} own model on another connection:
+              {offConn.length === 1 ? " it runs" : " they run"} on {pickedApi.model?.model ?? pickedApi.label} in this flow.</>}
+          </span>
+        ) : null}
+        {sessionFit && !connected && !bySession && (
+          <span className="hint" data-testid="sf-session-how">
+            No session is connected. To use your own Claude Code or OpenCode: add keel's MCP server (<span className="mono">keel2 mcp --write</span>)
+            and tell it “{SESSION_SENTENCE}” <a href="#/help">How to connect</a>
+          </span>
+        )}
+      </div>
       {spec && (
         <div className="wbar" role="note" data-testid="sf-spec">
           <span>From the spec <b className="mono">{spec.path}</b>: the flow starts from it and keeps its criteria{spec.acs ? ` (${spec.acs})` : ""}.</span>
@@ -432,17 +494,17 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
         <label htmlFor="sf-acs">About how many acceptance criteria</label>
         <div className="row"><input type="range" id="sf-acs" min={1} max={10} value={acs} onChange={(e) => setAcs(Number(e.target.value))} style={{ flex: "1 1 140px" }} /><b className="num">{acs}</b></div>
       </div>}
-      {bySession && connected ? (
+      {bySession ? (
         <div className="wbar" role="note" data-testid="sf-session-note">
-          <span>The plan and the build are done by <b>{connected.client}</b>, your connected session. keel's own agents run only if you
+          <span>The plan and the build are done by <b>{pickedPresence?.client ?? "the connected session"}</b>, your connected session. keel's own agents run only if you
             choose “Run this step on keel's harness” for a step.</span>
         </div>
-      ) : model && (
-        <div className={model.provider === "fake" && !isDemo ? "wbar warn" : "wbar"} role="note">
-          <span>Agents use <b>{model.provider === "fake" ? "the fake model" : `${model.provider} · ${model.model}${model.effort ? ` · ${model.effort}` : ""}`}</b>
-            {model.provider === "fake" ? (isDemo ? " — fine for the demo." : ": it writes example files, not real code. Pick a real model in Settings › Models & keys › Use for all agents.") : "."}
+      ) : shown && (
+        <div className={shown.provider === "fake" && !isDemo ? "wbar warn" : "wbar"} role="note">
+          <span>Agents use <b>{shown.provider === "fake" ? "the fake model" : `${shown.provider} · ${shown.model}${shown.effort ? ` · ${shown.effort}` : ""}`}</b>
+            {shown.provider === "fake" ? (isDemo ? " — fine for the demo." : ": it writes example files, not real code. Pick a real model in Settings › Models & keys › Use for all agents.") : "."}
             {!isDemo && " The flow works on its own branch (Settings › Branch name)."}</span>
-          {model.provider === "fake" && !isDemo && <button className="btn sm" type="button" onClick={() => { onClose(); location.hash = settingsHash("models"); }}>Open Models &amp; keys</button>}
+          {shown.provider === "fake" && !isDemo && <button className="btn sm" type="button" onClick={() => { onClose(); location.hash = settingsHash("models"); }}>Open Models &amp; keys</button>}
         </div>
       )}
       <div className="est-box" aria-live="polite">
@@ -558,4 +620,10 @@ export function capForEstimate(settingsCap: string, high: number): { cap: string
   const want = Math.ceil((high * 1.3) / 10_000) * 10_000;
   if (want <= base) return null;
   return { cap: kfmt(want), note: `keel raised this flow's cap from ${kfmt(base)} (Settings) to ${kfmt(want)}: the estimate's high end plus 30%. Type another cap to change it.` };
+}
+
+/** #267 is this agent's own model on the connection? (the api's FlowConnections.onConnection) */
+function onConn(c: { provider?: string; endpoint?: string }, m: { provider: string; model: string }): boolean {
+  if (c.provider !== m.provider) return false;
+  return c.provider !== "local" || !c.endpoint || m.model.split("/")[0] === c.endpoint;
 }

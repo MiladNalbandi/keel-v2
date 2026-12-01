@@ -4,6 +4,8 @@ checks after each step, and commits. No model is called for the session's steps 
 must never run). Real git repo, real flow, the session's tools stand in as HTTP calls to the engine's routes."""
 
 import json
+import re
+import secrets
 import subprocess
 from pathlib import Path
 
@@ -45,15 +47,40 @@ def tests_pass(monkeypatch):
     return calls
 
 
+SECRETS: dict[str, str] = {}
+
+
+@pytest.fixture(autouse=True)
+def session_secrets(client):
+    """#267 a session proves who it is: each opens with a secret, and every call of it sends the secret (as keel's MCP
+    server does). The session is the one in the path (/sessions/<id>/next) or in the body (session)."""
+    real = client.post
+
+    def post(url, *a, **kw):
+        body = kw.get("json")
+        sid = body.get("session") if isinstance(body, dict) else None
+        m = re.match(r"^/sessions/([^/]+)/next", url)
+        sid = m.group(1) if m else sid
+        if sid in SECRETS:
+            kw["headers"] = {**(kw.get("headers") or {}), "X-Keel-Session": SECRETS[sid]}
+        return real(url, *a, **kw)
+    client.post = post
+    yield
+    SECRETS.clear()
+
+
 def open_session(client, client_name="claude-code"):
-    r = client.post("/sessions/open", json={"project": "demo", "client": client_name, "folder": "/work/demo"})
+    secret = secrets.token_hex(32)
+    r = client.post("/sessions/open", json={"project": "demo", "client": client_name, "folder": "/work/demo", "secret": secret})
     assert r.status_code == 200, r.text
+    SECRETS[r.json()["id"]] = secret
     return r.json()["id"]
 
 
-def session_flow(client, repo, **kw):
+def session_flow(client, repo, session, **kw):
+    """#267 a session flow is bound to one connected session from its start (only that one gets its work orders)."""
     tid = start(client, repo, workflow="harness", title="Show the owner name", models=MODELS,
-                data={"runner": "session", **kw.pop("data", {})}, **kw)
+                data={"runner": "session", "session": session, **kw.pop("data", {})}, **kw)
     return tid, wait(client, tid)
 
 
@@ -82,7 +109,7 @@ def test_presence_is_connected_within_two_minutes(client, clock):
 
 def test_the_plan_step_publishes_a_work_order_and_the_plan_resumes_it_to_the_plan_gate(client, repo, no_model, clock):
     sid = open_session(client)
-    tid, s = session_flow(client, repo, request="Show the owner's name on the pet page.")
+    tid, s = session_flow(client, repo, sid, request="Show the owner's name on the pet page.")
     assert s["status"] == "waiting" and s["waiting"]["kind"] == "session", s
     assert s["waiting"]["step"] == "plan" and s["waiting"]["order"]["kind"] == "plan"
     assert s["runner"] == "session" and s["session"]["connected"] and s["session"]["client"] == "claude-code"
@@ -126,7 +153,7 @@ def test_the_plan_step_publishes_a_work_order_and_the_plan_resumes_it_to_the_pla
 
 def test_approve_builds_through_the_session_then_keel_tests_and_a_failure_is_a_fix_order(client, repo, no_model, clock, tests_pass):
     sid = open_session(client)
-    tid, _s = session_flow(client, repo)
+    tid, _s = session_flow(client, repo, sid)
     client.post(f"/sessions/flows/{tid}/plan", json={"session": sid, "plan": PLAN})
     wait(client, tid)
     tests_pass["fail"] = 1
@@ -162,7 +189,7 @@ def test_keel_checks_the_change_after_a_session_step(client, repo, no_model, clo
     """The plan step is read only: a file the session changed there is put back and named at the done gate; a commit
     the session made is said (HEAD moved)."""
     sid = open_session(client)
-    tid, _s = session_flow(client, repo)
+    tid, _s = session_flow(client, repo, sid)
     (Path(repo) / "sneaky.py").write_text("X = 1\n")
     client.post(f"/sessions/flows/{tid}/plan", json={"session": sid, "plan": PLAN})
     s = wait(client, tid)
@@ -181,7 +208,7 @@ def test_keel_checks_the_change_after_a_session_step(client, repo, no_model, clo
 
 def test_a_blocked_build_skips_the_test_run(client, repo, no_model, clock, tests_pass):
     sid = open_session(client)
-    tid, _s = session_flow(client, repo)
+    tid, _s = session_flow(client, repo, sid)
     client.post(f"/sessions/flows/{tid}/plan", json={"session": sid, "plan": PLAN})
     wait(client, tid)
     decide(client, tid, payload={"choice": "approve"})
@@ -195,17 +222,18 @@ def test_a_blocked_build_skips_the_test_run(client, repo, no_model, clock, tests
 
 def test_another_connected_session_cannot_report_a_work_order_it_did_not_take(client, repo, no_model, clock):
     one, two = open_session(client), open_session(client, "opencode")
-    tid, _s = session_flow(client, repo)
+    tid, _s = session_flow(client, repo, one)
     assert next_order(client, one)["flow"] == tid
     assert next_order(client, two) is None                     # taken by the other, which is connected
     r = client.post(f"/sessions/flows/{tid}/plan", json={"session": two, "plan": PLAN})
-    assert r.status_code == 409 and "Another connected session" in r.json()["error"]
-    clock["now"] += 200                                        # the first one went away: the second may take it
-    assert next_order(client, two)["flow"] == tid
+    assert r.status_code == 409 and "not on this session" in r.json()["error"]
+    clock["now"] += 200            # #267 the first one went away: the flow stays bound to it (only a person moves it)
+    assert next_order(client, two) is None
 
 
-def test_a_gone_session_puts_the_flow_in_the_inbox_with_three_choices(client, repo, no_model, clock):
-    tid, s = session_flow(client, repo)                        # no session was ever opened
+def test_a_gone_session_puts_the_flow_in_the_inbox_with_its_choices(client, repo, no_model, clock):
+    sid = open_session(client)
+    tid, s = session_flow(client, repo, sid)                   # its session goes away and never comes back
     eng = client.app.state.engine
     assert client.portal.call(session_service.check_gone, eng) == []           # not 10 minutes yet
     clock["now"] += 601
@@ -215,26 +243,25 @@ def test_a_gone_session_puts_the_flow_in_the_inbox_with_three_choices(client, re
     assert len(asked) == 1 and asked[0]["data"]["kind"] == "session"
     s = client.get(f"/threads/{tid}").json()
     assert s["waiting"]["title"] == "The connected session is gone" and s["session"]["gone"] is True
-    assert s["waiting"]["choices"] == ["wait", "harness", "stop"]
-    assert [c["label"] for c in s["waiting"]["choice_info"]][:2] == ["Keep waiting", "Run this step on keel's harness"]
+    # #267 keel never switches by itself: keep waiting, or (only a person) another connection for this step or
+    # another session for the flow, or stop
+    assert s["waiting"]["choices"] == ["wait", "switch", "move", "stop"]
+    assert s["waiting"]["person_choices"] == ["switch", "move"]
+    assert [c["label"] for c in s["waiting"]["choice_info"]][0] == "Keep waiting"
     # keep waiting: the same work order again, the gone clock starts again
     s = decide(client, tid, payload={"choice": "wait"})
     assert s["waiting"]["kind"] == "session" and s["waiting"]["step"] == "plan" and not s["session"]["gone"], s
     assert client.bus.of(tid, "gate.decided")[-1]["data"]["decision"] == "wait"
-    assert no_model == []
     clock["now"] += 601
     assert client.portal.call(session_service.check_gone, eng) == [tid]
-    # run this step on keel's harness: keel's own planner plans (the model is called once), then the plan gate
-    s = decide(client, tid, payload={"choice": "harness"})
-    assert s["waiting"]["step"] == "plan_gate", s
-    assert [r.agent for r in no_model] == ["harness-planner"]
-    assert s["session"]["log"][-1]["by"] == "keel's harness"
-    # the build goes back to the session
-    s = decide(client, tid, payload={"choice": "approve"})
-    assert s["waiting"]["kind"] == "session" and s["waiting"]["step"] == "build", s
+    # the old "run it on keel's harness" is not a choice any more, and nobody but a person may switch
+    w = client.get(f"/threads/{tid}").json()["waiting"]
+    r = client.post(f"/threads/{tid}/resume", json={"decision": "approve", "payload": {"choice": "switch", "switch_to": "claude",
+                                                                                     "wait": w.get("wait")}})
+    assert r.status_code == 403
+    assert no_model == []                                      # no model ran for the session's step
     s = decide(client, tid, "reject", payload={"choice": "stop"})
     assert s["status"] == "stopped", s
-
 
 def test_a_flow_without_the_runner_still_runs_on_keels_harness(client, repo, no_model):
     tid = start(client, repo, workflow="harness", title="Show the owner name", models=MODELS)
@@ -258,8 +285,8 @@ def test_two_sessions_on_two_parallel_flows_each_hold_a_different_work_order(cli
     report the order the other one holds. Today the oldest order goes to whichever session asks first, not to the
     session that started the flow (keel-v2#217)."""
     one, two = open_session(client), open_session(client)            # both "claude-code", like three Claude Codes
-    first, _ = session_flow(client, repo)
-    second, _ = session_flow(client, repo)
+    first, _ = session_flow(client, repo, one)                     # #267 each flow is bound to its own session
+    second, _ = session_flow(client, repo, two)
     got_one, got_two = next_order(client, one), next_order(client, two)
     # With the frozen clock both waits have the same `since`, so "the oldest" is decided by the order the flows
     # were added to the hub (sorted() keeps it on a tie). When #217 hands an order to the session that started
@@ -268,7 +295,7 @@ def test_two_sessions_on_two_parallel_flows_each_hold_a_different_work_order(cli
     assert next_order(client, one)["flow"] == first                    # each keeps the order it took
     assert next_order(client, two)["flow"] == second
     r = client.post(f"/sessions/flows/{first}/plan", json={"session": two, "plan": PLAN})
-    assert r.status_code == 409 and "Another connected session" in r.json()["error"]
+    assert r.status_code == 409 and "not on this session" in r.json()["error"]       # #267 bound to the other one
     r = client.post(f"/sessions/flows/{second}/plan", json={"session": two, "plan": PLAN})
     assert r.status_code == 200, r.text
     assert wait(client, second)["waiting"]["step"] == "plan_gate"
@@ -283,7 +310,7 @@ def test_tests_that_keep_failing_stop_for_the_person_then_the_session_hears_it_i
     failing again stops the flow for the person ("keeps failing"), never a third silent round; the person's approve
     runs the tests again and the next order tells the session it is the same failure, so it tries another cause."""
     sid = open_session(client)
-    tid, _s = session_flow(client, repo)
+    tid, _s = session_flow(client, repo, sid)
     client.post(f"/sessions/flows/{tid}/plan", json={"session": sid, "plan": PLAN})
     wait(client, tid)
     tests_pass["fail"] = 99

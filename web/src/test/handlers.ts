@@ -3,7 +3,7 @@
 import type { Device } from "../devicesApi";
 import type { AccessView, McpClientSeen, StartView, UpdatesView, WelcomeState } from "../helpApi";
 import { http, HttpResponse } from "msw";
-import type { AcCode, Cap, CapLeft, CapsLeft, EngineEvent, Features, FlowBoard, FlowView, CiRun, HelperChange, HelperDone, HelperQuestion, HelperSession, IndexStatus, OnCap, Plugin, RunRow, SessionsView, Settings, Stack, StartCheck, ThreadState, Workflow, WorkflowCheck } from "../api";
+import type { AcCode, Cap, CapLeft, CapsLeft, EngineEvent, Features, FlowBoard, FlowConnections, FlowView, CiRun, HelperChange, HelperDone, HelperQuestion, HelperSession, IndexStatus, OnCap, Plugin, RunRow, SessionsView, Settings, Stack, StartCheck, ThreadState, Workflow, WorkflowCheck } from "../api";
 import * as fx from "./fixtures";
 import type { GraphFocus, GraphOverview } from "./fixtures";
 import { createTaskDb, taskHandlers } from "./taskHandlers";
@@ -17,6 +17,8 @@ import { createStackDb, stackHandlers } from "./stackHandlers";
 /** v0.15.2 one of KeelBot's chat folders (its type is the KeelBot plugin's, plugins/keelbot/web/keelbotApi.ts) */
 type HelperFolder = { id: string; project: string; name: string; chats: number; created_at: string; updated_at: string };
 
+/** #267 the api's words for each provider (FlowConnections.LABELS) */
+const CONN_LABELS: Record<string, string> = { claude: "Anthropic", codex: "OpenAI", copilot: "GitHub Copilot", vertex: "Vertex AI", local: "Local", fake: "Fake model" };
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 /** #101 settings the api no longer has (plan windows, harness mode): saving one is a 400, as the api answers. */
 const REMOVED_SETTINGS = ["usage_warn", "usage_pause", "build_runs", "harness_plan", "fix_runs"];
@@ -61,6 +63,8 @@ export function createDb() {
     flows: { "ludus-engine": { thread: clone(fx.thread), workflow: clone(fx.featureWorkflow) } } as Record<string, { thread: ThreadState | null; workflow: Workflow | null }>,
     /** 0.29 GET /sessions?project= per project: the connected sessions (none: no session is connected) */
     sessions: {} as Record<string, SessionsView>,
+    /** #267 GET /projects/:pid/flow-connections per project (none: only the project default's connection, ready) */
+    flowConnections: {} as Record<string, FlowConnections>,
     /** v0.7.x: each project's board (GET /flows) and the flows in worktrees by id (GET /flows/:tid) */
     boards: {} as Record<string, FlowBoard>,
     threadViews: {} as Record<string, FlowView>,
@@ -285,6 +289,15 @@ export function handlers(db: Db) {
     http.get("/api/sessions", ({ request }) => {
       const pid = new URL(request.url).searchParams.get("project") ?? "";
       return HttpResponse.json(db.sessions[pid] ?? { project: pid, connected_s: 120, gone_s: 600, connected: null, sessions: [], waiting: [] });
+    }),
+    http.get("/api/projects/:pid/flow-connections", ({ params }) => {
+      const pid = params.pid as string;
+      if (db.flowConnections[pid]) return HttpResponse.json(db.flowConnections[pid]);
+      // as the api: the project default's provider, with its model
+      const m = fx.projectSettings(db.overrides[pid] ?? {}).effective.default_model;
+      const c = { kind: "api" as const, provider: m.provider, name: m.provider, model: { provider: m.provider, model: m.model, ...(m.effort ? { effort: m.effort } : {}) },
+        label: `${CONN_LABELS[m.provider] ?? m.provider} · ${m.model}` };
+      return HttpResponse.json({ default: c, ready: [c], agents: [] } satisfies FlowConnections);
     }),
     http.get("/api/projects/:pid/flow", ({ params }) =>
       HttpResponse.json(db.flows[params.pid as string] ?? { thread: null, workflow: null })),

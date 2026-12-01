@@ -11,6 +11,12 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 
 /** v0.8.0: quality runs. keel runs flows on eval projects with chosen models, one case at a time, and scores them. */
 class QualityApiTest : ApiTest() {
+
+    /** #267 the API keys a test saved stay out of the next test (secrets are shared in the test context). */
+    @org.junit.jupiter.api.AfterEach
+    fun forgetKeys() {
+        listOf("ANTHROPIC_API_KEY", "OPENAI_API_KEY").forEach { runCatching { delete("/api/secrets/$it") } }
+    }
     @Autowired lateinit var jdbc: JdbcTemplate
 
     private val fake = mapOf("provider" to "fake", "mode" to "api", "model" to "fake")
@@ -39,6 +45,8 @@ class QualityApiTest : ApiTest() {
     @Test
     fun `a run scores each flow and model on the eval cases, in hidden projects, and a fall shows as a drop`() {
         // the fake model reaches the PR gate; haiku gets stuck at the spec gate
+        // #267 a flow runs on its model's connection, so Anthropic needs its key to start one
+        put("/api/secrets/ANTHROPIC_API_KEY", mapOf("value" to "sk-ant-quality-test")).andExpect(status().isOk)
         engine.nextThreadIds.addAll(listOf("t-q-1", "t-q-2"))
         engine.overrides["t-q-1"] = mapOf("status" to "waiting", "current" to "ship_verify",
             "waiting" to mapOf("step" to "ship_pr_gate", "kind" to "gate", "title" to "open the PR", "options" to listOf("approve")))

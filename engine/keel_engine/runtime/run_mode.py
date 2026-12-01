@@ -61,10 +61,12 @@ KINDS = {
     "secrets": "a secret staged for commit",
     "readonly": "a commit in a read-only run",
     "note": "an answer only a person can give (closing a hunt finding, init's audit now and git questions)",
+    # #267 never decided by keel: a step (or a goldfish review) of a flow on a connected session moved to another connection
+    "connection": "running a step on another connection than the flow's (only a person picks it)",
 }
 SAFETY = frozenset({"failure", "rounds", "rung", "budget", "dependency", "secrets", "readonly", "note"})
 # Never decided by keel in any mode either: the whole picture before merging (keel v1 ship step 7, "never skipped").
-PERSON = frozenset({"final-review"})
+PERSON = frozenset({"final-review", "connection"})
 AUTO_KINDS = frozenset(k for k in KINDS if k not in SAFETY | PERSON)
 # How often keel may approve the very same question by itself before it asks (a loop it cannot see the end of).
 MAX_REPEATS = 3

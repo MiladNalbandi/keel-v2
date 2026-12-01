@@ -166,6 +166,9 @@ class HelperRunner:
     def __init__(self, bus):
         self.bus = bus
         self.tasks: dict[str, asyncio.Task] = {}
+        # #267 a flow's fix chat runs on the model the flow pinned to its connection, as it is (never resolved again:
+        # models.effective could turn it into the fake model). Set only by flow_fix, inside the engine.
+        self.pinned: dict[str, dict] = {}
         # Fix and side: the running turn's ask key per session (it can only ask). The waiting itself is core's
         # (keel_engine/approvals.py); KeelBot keeps its keys, its "always" grants and the cards of its own panel.
         self.ask_keys: dict[str, str] = {}
@@ -375,7 +378,7 @@ class HelperRunner:
         s = get(sid, messages=False)
         project, mode = s["project"], s["mode"]
         root = workdir(s)               # a side session works in its worktree, never the project folder
-        model = models.effective(s["model"])
+        model = self.pinned.get(sid) or models.effective(s["model"])
         provider = model["provider"]
         keys = dict(body.get("keys") or {})
         counter = {"n": 0}
@@ -683,13 +686,18 @@ class HelperRunner:
         the flow's folder, its turn waited for. The person sees it among KeelBot's chats. {session, status, answer}."""
         sess = create(project, root, mode="edit", model=model, title=title or "Fix the failing suite")
         sid = sess["id"]
-        await self.turn(sid, {"text": text, "keys": dict(keys or {}), "flow": {"thread_id": thread} if thread else {}})
-        task = self.tasks.get(sid)
-        if task:
-            try:
-                await task
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001 - the flow checks the suite again either way
-                pass
+        if model:
+            self.pinned[sid] = dict(model)
+        try:
+            await self.turn(sid, {"text": text, "keys": dict(keys or {}), "flow": {"thread_id": thread} if thread else {}})
+            task = self.tasks.get(sid)
+            if task:
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):  # noqa: BLE001 - the flow checks the suite again either way
+                    pass
+        finally:
+            self.pinned.pop(sid, None)
         now = get(sid)
         last = next((m for m in reversed(now.get("messages") or []) if m.get("role") != "user"), None)
         return {"session": sid, "status": (last or {}).get("data", {}).get("status") or now.get("status"),

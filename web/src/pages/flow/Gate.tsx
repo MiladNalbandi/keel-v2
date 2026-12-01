@@ -1,4 +1,5 @@
 import { copyText } from "../../clipboard";
+import { ConnectionPick } from "../../components/ConnectionPick";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errorParts, type Blocker, type Step, type ThreadState, type Workflow } from "../../api";
 import { CodeBlock, FoldedText } from "../../components/Code";
@@ -27,6 +28,17 @@ export function gateLabels(w: NonNullable<ThreadState["waiting"]>, acId?: string
   const t = w.title.toLowerCase();
   if (w.kind === "budget") {
     return { approve: "Continue over the cap", reject: "Stop here", needWhy: false, approved: "The flow continues over its cap.", rejected: "Stopped.", special: true };
+  }
+  if (w.kind === "connection") {
+    // #267 the flow's connection: not connected (try again / stop), or a step that needs keel's own agent on a flow that
+    // runs on a connected session (only a person picks an API connection for it: ConnectionPick)
+    const goldfish = /goldfish/i.test(w.title);
+    return {
+      approve: w.labels?.approve ?? "Try again", reject: w.labels?.reject ?? (goldfish ? "Cancel" : "Stop the flow"), needWhy: false,
+      whyLabel: "A note (optional)",
+      approved: w.pending === "needs_switch" ? "It runs on the connection you picked." : "keel checks the connection again.",
+      rejected: goldfish ? "Cancelled: back to the plan gate." : "Stopped. The commits so far stay.", special: true,
+    };
   }
   if (w.kind === "crash") {
     // #116 a step crashed and keel could not repair it (the flow doctor): keel's named choices answer it
@@ -296,7 +308,14 @@ export function GateCard({ thread, workflow, onDone, onDecided }: {
           <textarea id="why" value={why} onChange={(e) => setWhy(e.target.value)} placeholder="e.g. also check the error message text in the test" />
         </div>
       )}
-      {info ? (
+      {w.person_choices?.length ? (
+        <>
+          <ConnectionPick ask={w} pid={pid} busy={busy} goldfish={/goldfish/i.test(w.title)} onSend={(payload) => void decide("approve", payload)} />
+          <div className="row">
+            <button className="btn" type="button" id="sendback" disabled={busy} onClick={() => decide("reject")}>{labels.reject}</button>
+          </div>
+        </>
+      ) : info ? (
         <ChoiceForm key={w.id ?? w.title} id={`gate-${thread.thread_id}`} choices={info} busy={busy} draft={place} onSend={(choice, said) => decide("approve", { choice }, said)} />
       ) : (w.kind === "gate" || w.kind === "fix" || w.kind === "crash") && w.choices?.length ? (
         <div className="row" aria-label="Choose one">

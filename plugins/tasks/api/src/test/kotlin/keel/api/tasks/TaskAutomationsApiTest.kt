@@ -16,6 +16,7 @@ class TaskAutomationsApiTest : ApiTest() {
 
     @AfterEach
     fun clean() {
+        runCatching { delete("/api/secrets/ANTHROPIC_API_KEY") }
         engine.extraRoutes.remove("/tasks/pick")
     }
 
@@ -97,7 +98,8 @@ class TaskAutomationsApiTest : ApiTest() {
     @Test
     fun `with a model the engine picks, and Use another flow starts the flow the person chose`() {
         val (pid, _) = newProject("auto-pick-model")
-        put("/api/projects/$pid/settings", mapOf("default_model" to mapOf("provider" to "claude", "mode" to "subscription", "model" to "sonnet")))
+        put("/api/secrets/ANTHROPIC_API_KEY", mapOf("value" to "sk-ant-tasks-test")).andExpect(status().isOk)   // #267 a ready connection
+        put("/api/projects/$pid/settings", mapOf("default_model" to mapOf("provider" to "claude", "mode" to "api", "model" to "sonnet")))
             .andExpect(status().isOk)
         var sent: JsonNode? = null
         engine.extraRoutes["/tasks/pick"] = { body ->
@@ -130,7 +132,8 @@ class TaskAutomationsApiTest : ApiTest() {
     @Test
     fun `a ticket changed after the proposal starts with the ticket as it is now (B12)`() {
         val (pid, _) = newProject("auto-pick-stale")
-        put("/api/projects/$pid/settings", mapOf("default_model" to mapOf("provider" to "claude", "mode" to "subscription", "model" to "sonnet")))
+        put("/api/secrets/ANTHROPIC_API_KEY", mapOf("value" to "sk-ant-tasks-test")).andExpect(status().isOk)   // #267 a ready connection
+        put("/api/projects/$pid/settings", mapOf("default_model" to mapOf("provider" to "claude", "mode" to "api", "model" to "sonnet")))
             .andExpect(status().isOk)
         engine.extraRoutes["/tasks/pick"] = { _ ->
             200 to mapOf("ok" to true, "pick" to mapOf("workflow" to "feature", "why" to "A crash.", "title" to "Fix the cart crash",

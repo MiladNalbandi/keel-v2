@@ -238,7 +238,8 @@ def test_start_flow_creates_a_linked_child_and_the_parent_ends(client, repo, mon
     child = kids[0]["thread_id"]
     c = wait(client, child)
     assert c["workflow_id"] == "fix" and c["title"] == "Nightly job double counts"
-    assert c["parent"] == {"thread_id": tid, "workflow": "custom", "step": "hand"}
+    # #267 the link also names this visit of the step (a restart finds the child instead of starting another)
+    assert c["parent"] == {"thread_id": tid, "workflow": "custom", "step": "hand", "key": "start_flow|hand||0"}
     assert c["acs"][0]["title"] == "the nightly job counts each score once"
     cv = values(client, child)
     assert cv["data"]["recipe"] == "run the nightly job twice" and cv["data"]["needs_e2e"] is True

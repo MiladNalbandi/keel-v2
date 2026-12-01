@@ -63,6 +63,19 @@ data class InboxItem(
      *  permissions, needed plugins); left out of the JSON when there is none. */
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val payload: JsonNode? = null,
+    /** #267 a question about the flow's connection: the one-time id of this visit (send it back as payload.wait), the
+     *  choices only a person makes (switch, move), the API connections it offers ({name, label}), the bound session's
+     *  id and the flow's connection in words. Left out when the question has none. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val wait: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val personChoices: List<String>? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val targets: JsonNode? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val session: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val connection: String? = null,
 )
 
 data class InboxPermission(
@@ -178,7 +191,7 @@ class InboxService(
      * [mayDecide]: the caller may answer an approval the api asked itself (a person, keel itself or the MCP admin level),
      * and a gate only a person answers. [by]: who answers, when a part of the api does it for someone (never from a body).
      */
-    fun act(tid: String, body: InboxAct, mayDecide: Boolean = true, by: String? = null): JsonNode {
+    fun act(tid: String, body: InboxAct, mayDecide: Boolean = true, by: String? = null, person: Boolean = false): JsonNode {
         if (body.decision !in setOf("approve", "reject")) throw BadRequest("decision must be approve or reject")
         if (jdbc.query("SELECT 1 FROM threads WHERE id = ?", { _, _ -> 1 }, tid).firstOrNull() == null) {
             // P4 an approval keel or a part asked itself (keel Product's send to Jira) is no flow: approve or deny it
@@ -208,7 +221,7 @@ class InboxService(
         }
         cache.remove(tid)
         if (!mayDecide) flows.requirePerson(tid)
-        return flows.resume(tid, body.decision, body.why, body.payload, by).also { cache.remove(tid) }
+        return flows.resume(tid, body.decision, body.why, body.payload, by, person).also { cache.remove(tid) }
     }
 
     private fun stateOf(row: Row): JsonNode? {
@@ -250,6 +263,11 @@ class InboxService(
             id = w.get("id")?.asText(),
             phase = state.get("phase")?.asText(), ac = state.get("ac")?.takeIf { !it.isNull }?.asText(),
             runMode = state.get("run_mode")?.asText(), autoApproved = auto.size, lastAuto = auto.lastOrNull(), since = since,
+            wait = w.get("wait")?.takeIf { it.isTextual }?.asText(),
+            personChoices = w.get("person_choices")?.takeIf { it.isArray && it.size() > 0 }?.map { it.asText() },
+            targets = w.get("targets")?.takeIf { it.isArray },
+            session = w.get("session")?.takeIf { it.isTextual }?.asText(),
+            connection = (w.get("connection") ?: state.get("connection")?.get("label"))?.takeIf { it.isTextual }?.asText(),
         )
     }
 

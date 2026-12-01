@@ -57,6 +57,7 @@ class ReviewApiTest : ApiTest() {
         engine.helperSessions.clear()
         engine.extraTemplates.removeIf { it["id"] == "small" || it["id"] == "address" }
         engine.askAnswer = null
+        runCatching { delete("/api/secrets/ANTHROPIC_API_KEY") }
         put("/api/review/settings", SETTINGS.associateWith { null }).andExpect(status().isOk)
     }
 
@@ -746,6 +747,8 @@ class ReviewApiTest : ApiTest() {
 
     /** The models keel has: the default, the reviewers' (think harder) and the cheaper one (the check's default). */
     private fun models(pid: String) {
+        // #267 a flow starts only on a ready connection: Anthropic has its key
+        put("/api/secrets/ANTHROPIC_API_KEY", mapOf("value" to "sk-ant-review-test")).andExpect(status().isOk)
         put("/api/projects/$pid/settings", mapOf(
             "default_model" to mapOf("provider" to "claude", "mode" to "api", "model" to "sonnet"),
             "reviewer_model" to mapOf("provider" to "claude", "mode" to "api", "model" to "opus"),

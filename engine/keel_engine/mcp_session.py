@@ -12,6 +12,8 @@ One session id per MCP server process (one process per client: `keel2 mcp`), kep
 """
 from __future__ import annotations
 
+import secrets
+
 import time
 from typing import Any, Callable
 
@@ -41,8 +43,13 @@ KIND_SAID = {"plan": "keel → session: plan this", "build": "keel → session: 
 
 def _open(api: KeelApi, project: str | None, client: str | None, state: dict) -> dict:
     p = _project(api, project)
+    # #267 one secret per MCP server process: keel knows this session by it (its id is derived from it), so after a
+    # keel restart this server is the same session again, and no other client can act as it by knowing its id
+    if not state.get("secret"):
+        state["secret"] = secrets.token_hex(32)
+    api.session_secret = state["secret"]
     got = api.post("/sessions/open", {"project": p["id"], "client": client or "an MCP client",
-                                      "folder": client_folder() or ""}) or {}
+                                      "folder": client_folder() or "", "secret": state["secret"]}) or {}
     state.update(id=got.get("id"), project=p["id"], client=got.get("client"))
     return got
 
@@ -59,6 +66,8 @@ def open_session(api: KeelApi, project: str | None, client: str | None, state: d
 
 
 def _session(api: KeelApi, project: str | None, client: str | None, state: dict) -> str:
+    if state.get("secret"):
+        api.session_secret = state["secret"]
     if not state.get("id") or (project and project not in (state.get("project"),)):
         _open(api, project, client, state)
     return state["id"]

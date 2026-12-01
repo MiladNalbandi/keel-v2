@@ -157,7 +157,11 @@ class KeelApi:
             self._scope(method, path, kw)
         self._prove()
         try:
-            res = self.http.request(method, path, headers=self._audit(method), **({"timeout": timeout} if timeout else {}), **kw)
+            headers = self._audit(method)
+            secret = getattr(self, "session_secret", None)
+            if secret and path.startswith("/sessions"):
+                headers["X-Keel-Session"] = secret       # #267 a connected session proves who it is (mcp_session.py)
+            res = self.http.request(method, path, headers=headers, **({"timeout": timeout} if timeout else {}), **kw)
         except httpx.HTTPError as exc:
             # 0.18.64 a keel restart (keel2 add, keel2 update) is the usual reason: the same call works again in a moment
             raise ApiError(f"keel's api does not answer at {self.url} ({type(exc).__name__}): keel is restarting or "
