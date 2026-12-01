@@ -15,6 +15,12 @@ import java.util.UUID
 /** v0.4.2: every project cap reaches the engine at flow start; the smallest one left binds; a used-up cap refuses or goes cheaper. */
 class CapsApiTest : ApiTest() {
 
+    /** #267 the API keys a test saved stay out of the next test (secrets are shared in the test context). */
+    @org.junit.jupiter.api.AfterEach
+    fun forgetKeys() {
+        listOf("ANTHROPIC_API_KEY", "OPENAI_API_KEY").forEach { runCatching { delete("/api/secrets/$it") } }
+    }
+
     @Autowired lateinit var jdbc: JdbcTemplate
 
     private val today: LocalDate = LocalDate.now(ZoneOffset.UTC)
@@ -165,7 +171,10 @@ class CapsApiTest : ApiTest() {
     fun `a used-up cap that says cheaper starts every agent on the cheaper model and says so`() {
         val pid = project("caps-cheaper")
         val cheaper = mapOf("provider" to "claude", "mode" to "subscription", "model" to "haiku")
-        put("/api/projects/$pid/settings", mapOf("cheaper_model" to cheaper)).andExpect(status().isOk)
+        // #267 the flow runs on Anthropic (the default's provider), and the cheaper model is on it
+        put("/api/secrets/ANTHROPIC_API_KEY", mapOf("value" to "sk-ant-caps-test")).andExpect(status().isOk)
+        put("/api/projects/$pid/settings", mapOf("cheaper_model" to cheaper,
+            "default_model" to mapOf("provider" to "claude", "mode" to "api", "model" to "sonnet"))).andExpect(status().isOk)
         cap(pid, "day", 10, "usd", "cheaper")                         // $12 used today
         cap(pid, "flow", 300_000, "tokens", "pause")
         val state = startBody(pid).andExpect(status().isOk).json()
@@ -176,6 +185,20 @@ class CapsApiTest : ApiTest() {
         assertThat(body["settings"]["cap_usd"].isNull).isTrue()      // the used-up cap acted by switching the model
         assertThat(body["settings"]["cap_tokens"].asInt()).isEqualTo(300_000)
         assertThat(state["cap_note"].asText()).contains("All flows, per day: \$10.00").contains("used up").contains("cheaper model")
+    }
+
+    @Test
+    fun `a used-up cheaper cap refuses when the cheaper model is on another connection`() {
+        // #267 a flow never leaves its connection: a cheaper model of another provider is not used, the start says why
+        val pid = project("caps-cheaper-other")
+        put("/api/secrets/ANTHROPIC_API_KEY", mapOf("value" to "sk-ant-caps-test")).andExpect(status().isOk)
+        put("/api/projects/$pid/settings", mapOf(
+            "default_model" to mapOf("provider" to "claude", "mode" to "api", "model" to "sonnet"),
+            "cheaper_model" to mapOf("provider" to "codex", "mode" to "api", "model" to "gpt-5-mini"),
+        )).andExpect(status().isOk)
+        cap(pid, "day", 100_000, "tokens", "cheaper")
+        val err = startBody(pid).andExpect(status().isConflict).json()
+        assertThat(err["error"].asText()).contains("cheaper model codex · gpt-5-mini is on another connection")
     }
 
     @Test

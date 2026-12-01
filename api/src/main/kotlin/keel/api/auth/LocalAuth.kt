@@ -198,6 +198,17 @@ class LocalAuth(
         const val AUTH_HEADER = "X-Keel-Auth"
         /** Who the request proved to be: internal, mcp, person, browser or device (a paired phone). */
         const val WHO_ATTR = "keel.auth.who"
+
+        /**
+         * #267 a person answers on keel's own screens (the web, a paired device, a person's key), or through the Slack
+         * plugin in their name: never an MCP client, at any level (a connected session must not approve its own switch).
+         */
+        fun isPerson(request: jakarta.servlet.http.HttpServletRequest, by: String? = null): Boolean =
+            when (request.getAttribute(WHO_ATTR)) {
+                "browser", "device", "person" -> true
+                "internal" -> by?.startsWith("slack:") == true
+                else -> false
+            }
         const val SIGN_IN = "keel needs you to sign in"
         const val HINT = "Run keel2 open in a terminal: it opens keel signed in. (keel2 open --print prints the link.)"
         const val RELOAD = "Reload keel's page. If it keeps happening, run keel2 open."

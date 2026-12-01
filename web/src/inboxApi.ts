@@ -1,7 +1,7 @@
 // v0.4.1 api calls: the inbox (everything waiting, across projects), notification clean-up and run modes
 // (docs/CONTRACT.md, "v0.4.1: inbox, notifications, run modes").
 
-import { del, get, post, type ChoiceInfo, type ClarifyQuestion, type RulesMode, type RunMode, type ThreadState } from "./api";
+import { del, get, post, type ChoiceInfo, type ClarifyQuestion, type ConnectionTarget, type RulesMode, type RunMode, type ThreadState } from "./api";
 
 /** One thing that waits for a person (GET /api/inbox). */
 export type InboxItem = {
@@ -42,6 +42,13 @@ export type InboxItem = {
   /** v0.16.0 what the api's own question carries for its card (kind plugin-install: marketplaceApi's InstallRequest);
    *  answered with inboxApi.decide (approve | deny). */
   payload?: Record<string, unknown> | null;
+  /** #267 a question about the flow's connection (ThreadState.waiting's same fields) */
+  wait?: string | null;
+  person_choices?: ("switch" | "move")[] | null;
+  targets?: ConnectionTarget[] | null;
+  session?: string | null;
+  /** the flow's connection in words */
+  connection?: string | null;
 };
 /** v0.16.0: one question for a person, kept by keel's core approvals (GET /api/approvals). */
 export type ApprovalStatus = "waiting" | "approved" | "denied" | "expired" | "closed";

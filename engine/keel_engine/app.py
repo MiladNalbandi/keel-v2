@@ -161,6 +161,10 @@ class StartThread(BaseModel):
     parent: dict[str, Any] | None = None # the thread that started this one (start_flow sets it)
     # keel 0.18.64 every other project registered in this keel (runtime/other_projects.py): read only for the agents
     other_projects: list[OtherProject] = Field(default_factory=list)
+    # #267 the one connection the flow runs on: "claude", "local:<server>", "session:<id>", or the object
+    connection: str | dict[str, Any] | None = None
+    # #267 the API connections that are ready now (the api's Connections), for a person's switch: [{kind, provider, ...}]
+    ready_connections: list[dict[str, Any]] | None = None
 
 
 class Ask(BaseModel):
@@ -267,6 +271,13 @@ class Resume(BaseModel):
     root: str | None = None              # the project's folder now (it moves when keel is started another way)
     question_id: str | None = None       # the id of the question the answer is for: a flow that moved on answers 409, not the new one
     by: str | None = None                # who answers from outside keel's screens: only slack:<who> (the api's Slack plugin) is kept
+    person: bool = False                 # #267 the api: a person answers on keel's own screens (never an MCP client)
+    ready_connections: list[dict[str, Any]] | None = None   # #267 the API connections that are ready now
+    # #267 the keys of the connection a person's switch names (only with that answer): kept for the approved attempt
+    # only, never with the flow's own keys; a refused answer drops them
+    target_keys: dict[str, str] | None = None
+    # #267 the keys of a live switch again after a restart, by attempt (taken only for an active approval of this flow)
+    switch_keys: dict[str, dict[str, str]] | None = None
 
 
 class FinishByHand(BaseModel):
@@ -297,6 +308,8 @@ class ModelsBody(BaseModel):
 class Continue(BaseModel):
     keys: dict[str, str] | None = None   # the thread's logins (the engine keeps them in memory only)
     root: str | None = None
+    ready_connections: list[dict[str, Any]] | None = None   # #267 as Resume
+    switch_keys: dict[str, dict[str, str]] | None = None    # #267 as Resume
 
 
 class DocumentBody(BaseModel):
@@ -646,10 +659,15 @@ def create_app(bus: EventBus | None = None, *, resume_running: bool = True) -> F
     async def post_resume(tid: str, body: Resume, request: Request):
         if body.keys:
             await engine(request).set_keys(tid, body.keys)
+        if body.ready_connections is not None:
+            await engine(request).set_ready(tid, body.ready_connections)
+        if body.switch_keys:
+            await engine(request).set_switch_keys(tid, body.switch_keys)
         await engine(request).set_root(tid, body.root)
         # never "supervisor" or "keel": nobody can claim from outside that keel's own side answered (tests/test_supervisor_seams.py)
         by = body.by if body.by and body.by.startswith("slack:") else None
-        return await engine(request).resume(tid, body.decision, body.why, body.payload, body.question_id, by)
+        return await engine(request).resume(tid, body.decision, body.why, body.payload, body.question_id, by,
+                                            person=bool(body.person), target_keys=body.target_keys)
 
     @app.post("/threads/{tid}/mode")
     async def post_mode(tid: str, body: ModeBody, request: Request):
@@ -674,7 +692,17 @@ def create_app(bus: EventBus | None = None, *, resume_running: bool = True) -> F
 
     @app.post("/threads/{tid}/continue")
     async def post_continue(tid: str, body: Continue, request: Request):
+        if body.ready_connections is not None:
+            await engine(request).set_ready(tid, body.ready_connections)
+        if body.switch_keys:
+            await engine(request).set_switch_keys(tid, body.switch_keys)
         return await engine(request).continue_after_restart(tid, body.keys, body.root)
+
+    @app.get("/threads-to-continue")
+    async def get_to_continue(request: Request):
+        """#267 the threads that wait for the api's logins after a restart: the running ones and the ones whose person's
+        switch was saved but not taken yet (runtime/switches.recover). The api calls POST /threads/{id}/continue for each."""
+        return {"threads": sorted(engine(request).pending)}
 
     @app.post("/threads/{tid}/finish-by-hand")
     async def post_finish_by_hand(tid: str, body: FinishByHand, request: Request):

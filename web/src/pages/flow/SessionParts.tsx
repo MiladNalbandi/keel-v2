@@ -3,6 +3,7 @@
 // order as a turn ("keel → session: plan this"), the session's todo list live, and what it reported; when the session
 // is gone (not seen for 10 minutes), the three ways on: keep waiting, run this step on keel's harness, stop the flow.
 
+import { ConnectionPick } from "../../components/ConnectionPick";
 import { useState } from "react";
 import { api, errorParts, type SessionTurn, type ThreadState, type Workflow } from "../../api";
 import { Markdown } from "../../components/Markdown";
@@ -92,14 +93,17 @@ export function SessionWaitCard({ thread, workflow, onDone, onDecided }: {
   const [err, setErr] = useState<{ message: string; hint?: string } | null>(null);
   const [told, setTold] = useState(false);
   const todos = s?.todos ?? [];
-  const send = async (choice: "wait" | "harness" | "stop", label: string) => {
+  // #267 a flow bound to one session: only a person moves a step to an API connection or the flow to another session
+  const bound = !!w.person_choices?.length;
+  const send = async (choice: "wait" | "harness" | "stop" | "switch" | "move", label: string, extra?: Record<string, unknown>) => {
     setBusy(choice);
     setErr(null);
     try {
       await api.resume(thread.thread_id, choice === "stop" ? "reject" : "approve", undefined,
-        { choice, ...(w.id ? { question_id: w.id } : {}) });
+        { choice, ...(w.id ? { question_id: w.id } : {}), ...(extra ?? {}) });
       toast(choice === "wait" ? "keel keeps waiting for the connected session." : choice === "harness"
-        ? "This step runs on keel's harness now (your API key)." : "The flow is stopped.");
+        ? "This step runs on keel's harness now (your API key)." : choice === "switch" ? "This one step runs on the connection you picked."
+        : choice === "move" ? "The flow moved to the other session." : "The flow is stopped.");
       onDecided?.({ decision: choice === "stop" ? "reject" : "approve", label, title: w.title, at: Date.now() });
       await Promise.all([onDone(), reloadProjects()]);
     } catch (e) {
@@ -150,11 +154,22 @@ export function SessionWaitCard({ thread, workflow, onDone, onDecided }: {
       <div className="row sess-actions">
         {gone && <button type="button" className="btn primary" disabled={busy !== null} onClick={() => void send("wait", "Keep waiting")}>
           {busy === "wait" ? "…" : "Keep waiting"}</button>}
-        <button type="button" className={gone ? "btn" : "btn sm ghost"} disabled={busy !== null} onClick={() => void send("harness", "Run this step on keel's harness")}>
-          {busy === "harness" ? "Starting…" : "Run this step on keel's harness"}</button>
+        {!bound && <button type="button" className={gone ? "btn" : "btn sm ghost"} disabled={busy !== null} onClick={() => void send("harness", "Run this step on keel's harness")}>
+          {busy === "harness" ? "Starting…" : "Run this step on keel's harness"}</button>}
         <button type="button" className={gone ? "btn" : "btn sm ghost"} disabled={busy !== null} onClick={() => void send("stop", "Stop the flow")}>
           {busy === "stop" ? "Stopping…" : "Stop the flow"}</button>
       </div>
+      {bound && gone && (
+        <ConnectionPick ask={w} pid={thread.project_id} busy={busy !== null}
+          onSend={(payload, label) => void send(payload.choice as "switch" | "move", label, payload)} />
+      )}
+      {bound && !gone && (
+        <details className="sess-elsewhere">
+          <summary>Run this step elsewhere…</summary>
+          <ConnectionPick ask={w} pid={thread.project_id} busy={busy !== null}
+            onSend={(payload, label) => void send(payload.choice as "switch" | "move", label, payload)} />
+        </details>
+      )}
     </section>
   );
 }

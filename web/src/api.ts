@@ -165,7 +165,7 @@ export type ThreadState = {
   ac: string | null;
   acs: { id: string; layer: string; title: string; status: AcStatus }[];
   waiting?: {
-    step: string; kind: "gate" | "budget" | "fix" | "clarify" | "crash" | "session"; title: string; detail: string; options: ("approve" | "reject")[];
+    step: string; kind: "gate" | "budget" | "fix" | "clarify" | "crash" | "session" | "connection"; title: string; detail: string; options: ("approve" | "reject")[];
     /** 0.29 kind "session": the work order the connected session gets (its long texts cut) */
     order?: SessionOrder;
     /** 0.29 kind "session": no session was seen for 10 minutes, so the Inbox asks the person */
@@ -183,7 +183,20 @@ export type ThreadState = {
     ac?: string;
     /** 0.18.28 what a plain approve and a plain reject do here, and whether the reason is used */
     plain?: { approve?: PlainEffect; reject?: PlainEffect };
+    /** #267 this visit's one-time id: an answer that switches or moves the flow sends it back as payload.wait */
+    wait?: string;
+    /** #267 the choices only a person makes here (switch: one step or the goldfish review on an API connection; move:
+     *  the flow to another connected session); keel's screens show a picker for them */
+    person_choices?: ("switch" | "move")[];
+    /** #267 the API connections a switch may go to (only these are accepted) */
+    targets?: ConnectionTarget[];
+    /** #267 the connected session the flow is bound to (a move goes to another one) */
+    session?: string;
+    /** #267 needs_switch | not_connected: a connection question (kind "connection") */
+    pending?: "needs_switch" | "not_connected";
   };
+  /** #267 the one connection the flow runs on; missing from an older keel, kind "legacy" for a flow started before */
+  connection?: FlowConnection;
   usage: { tokens_in: number; tokens_out: number; tokens_cached?: number; cost_usd: number; premium_requests: number; cap_tokens: number; cap_usd?: number };
   checkpoints: number;
   /** v0.4.2, only in the answer to POST /flows: what the project's caps changed for this flow */
@@ -218,6 +231,8 @@ export type SessionTodo = { text: string; status: "pending" | "in_progress" | "d
 /** 0.29 a connected session as keel sees it (engine runtime/sessions.py): seen within 2 minutes = connected. */
 export type SessionPresence = {
   id: string; project: string; client: string; folder?: string | null; connected_since: string; last_seen: string; seen_ago_s: number;
+  /** #267 opened with a secret (a current MCP server): only such a session can run a flow */
+  bindable?: boolean;
   connected: boolean;
 };
 /** 0.29 GET /api/sessions?project= */
@@ -242,6 +257,23 @@ export type ThreadSession = {
 };
 /** 0.40 keel's rules for the agents (engine rules.RULES_MODES): every rule, or only the safety rules. */
 export type RulesMode = "normal" | "safety-only";
+/** #267 one connection per flow (engine models/connection.py): an API provider (one local server) or one connected
+ *  session; label is what the Flow page says ("Anthropic · sonnet", "Connected session · Claude Code (3f9c…)"). */
+export type FlowConnection = {
+  kind: "api" | "session" | "legacy"; provider?: string; endpoint?: string; session?: string; client?: string;
+  model?: { provider: string; model: string; effort?: string }; label: string; name?: string; why?: string;
+  /** a person's switch of one step to an API connection, while that step runs */
+  switch?: { attempt?: string; step: string; to?: FlowConnection; label?: string; by?: string };
+  moves?: { from: string; to: string; by?: string; at?: string }[];
+};
+/** #267 a connection a person may pick in a question: its short name (claude, local:gpu-box) and its words */
+export type ConnectionTarget = { name: string; label: string };
+/** #267 GET /api/projects/{pid}/flow-connections: the Start drawer's Run with */
+export type FlowConnections = {
+  default: FlowConnection & { name: string; not_ready?: string | null };
+  ready: (FlowConnection & { name: string })[];
+  agents: { agent: string; provider: string; model: string }[];
+};
 /** v0.4.1 run modes (engine runtime/run_mode.py). */
 export type RunMode = "manual" | "important" | "auto" | "readonly";
 /** v0.4.1: what one step really does (engine POST /steps/explain via POST /api/projects/{pid}/workflows/explain-step). */
@@ -1260,6 +1292,8 @@ export const api = {
     branch?: "new" | "continue";
     /** 0.18.57 start although another flow or side agent works on the same ticket, branch or files */
     force?: boolean;
+    /** #267 the one connection the flow runs on: claude | codex | copilot | vertex | local:<server> | fake | session:<id> */
+    connection?: string;
   }) =>
     post<ThreadState>(`/projects/${e(pid)}/flows`, body),
   startCheck: (pid: string) => get<StartCheck>(`/projects/${e(pid)}/start-check`),
@@ -1415,6 +1449,8 @@ export const api = {
   saveProjectSettings: (pid: string, s: Partial<Record<keyof Settings, unknown>>) =>
     put<ProjectSettings>(`/projects/${e(pid)}/settings`, s),
   connections: () => get<Connections>("/connections"),
+  /** #267 the connections a flow of this project may run on */
+  flowConnections: (pid: string) => get<FlowConnections>(`/projects/${e(pid)}/flow-connections`),
   setSecret: (name: string, value: string) => put<{ hint: string }>(`/secrets/${e(name)}`, { value }),
   // 0.18.46 local model servers and Vertex AI
   localModels: () => get<LocalModels>("/providers/local"),

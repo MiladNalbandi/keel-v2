@@ -9,6 +9,7 @@ import time
 
 from . import choices as choices_mod, flow_actions, prompts, run_mode, spec_check, suite_failure, test_scope
 from .. import extensions, rules
+from ..models import connection as conn_mod
 from ..rules import checks as rule_checks
 from ..workflows.model import Step
 from .actions import ActionResult, revert_manifests
@@ -144,7 +145,13 @@ class CodeMixin:
         on (settings.stronger_model, else Opus for Claude, else high effort). Marker ESCALATED: yes."""
         agent = step.agent or "investigator"
         cur = self._model(state, step, agent)
+        if cur is None:        # #267 a flow on a connected session: keel's own models are not its to escalate
+            return ActionResult(True, f"{agent}: this flow runs on {conn_mod.label(self.ctx.connection)}; nothing to escalate")
         strong = self.ctx.settings.get("stronger_model") or _c.stronger(cur)
+        if not conn_mod.same(self.ctx.connection, strong):
+            # #267 a stronger model on another connection is not used (inspecting it asks nothing)
+            return ActionResult(True, f"{agent}: no stronger model on {conn_mod.label(self.ctx.connection)}; it tries again "
+                                      f"on {conn_mod.model_label(cur)}")
         mk = dict(state.get("markers") or {})
         mk[step.id] = {"ESCALATED": "yes"}
         mk["*"] = {**(mk.get("*") or {}), "ESCALATED": "yes"}
@@ -197,15 +204,36 @@ class CodeMixin:
         seed = {"title": (item or {}).get("title") or ctx.title, "request": ctx.request}
         seed.update({k: self._seed_value(v, state, item) for k, v in raw_seed.items()})
         link = {"thread_id": ctx.thread_id, "workflow": self.wf.id, "step": step.id}
-        key = f"start_flow|{step.id}|{(item or {}).get('id', '')}"
+        if conn_mod.is_session(ctx.connection) and flow != "harness":
+            # #267 a flow on a connected session: keel's own agents run the child only on the API connection a person
+            # picks (pending.py asks in this step's next run; plan 4.5b)
+            sw = self._switch_of(state, step)
+            if not sw:
+                exc = conn_mod.NeedsSwitch(f"the {flow} flow runs keel's own agents, and this flow runs on "
+                                           f"{conn_mod.label(ctx.connection)}", ctx.connection)
+                exc.action = {"kind": "start_flow", "flow": flow}
+                raise exc
+            link["connection"] = sw["to"]
+            link["attempt"] = str(sw.get("attempt") or "")
+        # #267 this visit's identity: the children this step (and item) started in earlier visits are in the state's
+        # checkpoint, so a retry of this visit (also after a restart) has the same key and finds its child, and a new
+        # visit (another goldfish review) gets a new key and a fresh child. Both lookups below use it.
+        item_id = (item or {}).get("id", "")
+        before = sum(1 for c in state.get("children") or [] if c.get("step") == step.id and c.get("item", "") == item_id)
+        key = f"start_flow|{step.id}|{item_id}|{before}"
+        link["key"] = key
         try:
             # A node that runs again (try again after a later failure in the same step) must not start a second child.
-            child = ctx.done_calls.get(key) or await ctx.spawn(flow, seed, link)
+            # #267 nor after a restart between the child's start and this step's checkpoint: the child row carries this
+            # link (the step, this key, the person's approval), so the next run finds it instead of starting another.
+            found = getattr(ctx, "find_child", None)
+            child = ctx.done_calls.get(key) or (await found(link) if found else None) or await ctx.spawn(flow, seed, link)
         except Exception as exc:
             return ActionResult(False, f"Could not start the {flow} flow: {getattr(exc, 'error', None) or exc}")
         ctx.done_calls[key] = child
         children = list(state.get("children") or []) + [{"thread_id": child, "workflow": flow, "step": step.id,
-                                                        "title": str(seed.get("title") or "")[:200]}]
+                                                        "title": str(seed.get("title") or "")[:200],
+                                                        **({"item": item_id} if item_id else {})}]
         ctx.emit("flow.started", step=step.id, data={"child": child, "workflow": flow, "title": seed.get("title"),
                                                      "then": step.then or "continue"})
         return ActionResult(True, f"started the {flow} flow ({child[:8]}): {seed.get('title')}", update={"children": children})
@@ -797,7 +825,9 @@ class CodeMixin:
             info.append({"name": "send_back_ac", "label": f"Send back to {ac_id}", "why": choices_mod.OPTIONAL,
                          "description": f"{ac_id}'s test is the likely cause ({why_ac or 'it writes to the database'}): {ac_id} "
                                         "opens again at green with this failure and your note, and its test files may change"})
-        if extensions.hooks("flow_fix"):
+        # #267 KeelBot is keel's own agent: offered on a ready API connection only (never on a connected session)
+        if extensions.hooks("flow_fix") and not conn_mod.is_session(self.ctx.connection) \
+                and conn_mod.ready(self.ctx.connection, self.ctx.keys) is None:
             names.append("keelbot_fix")
             info.append({"name": "keelbot_fix", "label": "Let KeelBot fix it", "why": choices_mod.OPTIONAL,
                          "description": "KeelBot gets the failure and the suspects in an Edit chat (it may change tests), "
@@ -878,9 +908,14 @@ class CodeMixin:
     async def _keelbot_fix(self, step: Step, state: FlowState, text: str) -> str:
         """0.18.28 a KeelBot Edit turn in the flow's folder (the KeelBot part's flow_fix hook), waited for; what it did."""
         model = self._model(state, step, "implementer")
+        try:
+            model, call_keys = self._dispatch(state, step, model)      # #267 KeelBot runs on the flow's connection
+        except (conn_mod.NotConnected, conn_mod.NeedsSwitch) as exc:
+            exc.action = {"kind": "keelbot_fix", "text": text}         # the step's next run asks, then runs this fix
+            raise
         for who, fn in extensions.hooks("flow_fix"):
             try:
-                got = await fn(project=self.ctx.project_id or "", root=self.ctx.root, model=model, keys=dict(self.ctx.keys),
+                got = await fn(project=self.ctx.project_id or "", root=self.ctx.root, model=model, keys=dict(call_keys),
                                text=text, thread=self.ctx.thread_id, title=f"Fix: {step.name}")
             except Exception as exc:  # noqa: BLE001 - the suite is checked again either way
                 _c.log.warning("flow_fix of %s failed: %s", who, exc)

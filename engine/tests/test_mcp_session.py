@@ -36,7 +36,9 @@ class ToEngine:
             self.starts.append(body)
             return httpx.Response(200, json={"thread_id": "t-9", "status": "running", "workflow_id": body["workflow_id"]})
         if path.startswith("/api/sessions"):
-            r = self.client.request(req.method, path[len("/api"):], params=dict(req.url.params), json=body)
+            # as api-py's engine_parts: the caller's headers go on, its credentials do not (#267 X-Keel-Session does)
+            fwd = {k: v for k, v in req.headers.items() if k.lower() == "x-keel-session"}
+            r = self.client.request(req.method, path[len("/api"):], params=dict(req.url.params), json=body, headers=fwd)
             return httpx.Response(r.status_code, content=r.content, headers={"content-type": "application/json"})
         return httpx.Response(404, json={"error": f"no route {path}"})
 
@@ -67,10 +69,15 @@ async def call(keel, *steps: tuple[str, dict]) -> list[str]:
     return out
 
 
-def session_flow(client, repo):
-    tid = start(client, repo, workflow="harness", title="Show the owner name", data={"runner": "session"},
+def session_flow(client, repo, sid):
+    """#267 a session flow is bound to one session: here the MCP server's own (its id comes from its secret)."""
+    tid = start(client, repo, workflow="harness", title="Show the owner name", data={"runner": "session", "session": sid},
                 models={"default": {"provider": "fake", "mode": "api", "model": "fake"}})
     return tid, wait(client, tid)
+
+
+def the_session(client) -> str:
+    return client.get("/sessions", params={"project": "demo"}).json()["connected"]["id"]
 
 
 async def test_open_says_how_it_works_and_registers_the_client_by_its_name(keel, client):
@@ -84,7 +91,8 @@ async def test_open_says_how_it_works_and_registers_the_client_by_its_name(keel,
 
 
 async def test_a_session_plans_through_the_tools_and_the_flow_reaches_the_plan_gate(keel, client, repo, no_model):
-    tid, s = session_flow(client, repo)
+    await call(keel, ("keel_session_open", {}))
+    tid, s = session_flow(client, repo, the_session(client))
     assert s["waiting"]["kind"] == "session"
     order, todo, bad, ok, again = await call(
         keel,
@@ -107,7 +115,8 @@ async def test_a_session_plans_through_the_tools_and_the_flow_reaches_the_plan_g
 
 
 async def test_a_report_with_nothing_waiting_is_refused_in_plain_words(keel, client, repo, no_model):
-    tid, _s = session_flow(client, repo)
+    await call(keel, ("keel_session_open", {}))
+    tid, _s = session_flow(client, repo, the_session(client))
     await call(keel, ("keel_session_next", {"wait": 0}), ("keel_session_plan", {"flow": tid, "plan": PLAN}))
     wait(client, tid)
     done, = await call(keel, ("keel_session_done", {"flow": tid, "summary": "Built it."}))
@@ -117,8 +126,11 @@ async def test_a_report_with_nothing_waiting_is_refused_in_plain_words(keel, cli
 async def test_next_opens_the_session_by_itself_and_again_after_a_keel_restart(keel, client, repo, no_model):
     first, = await call(keel, ("keel_session_next", {"wait": 0}))
     assert first.startswith("Nothing yet")
+    sid = the_session(client)
     client.app.state.engine.sessions.sessions.clear()           # keel restarted: it forgot every session
-    tid, _s = session_flow(client, repo)
+    again, = await call(keel, ("keel_session_next", {"wait": 0}))  # it opens again by itself
+    assert again.startswith("Nothing yet") and the_session(client) == sid   # the same id: it comes from the secret
+    tid, _s = session_flow(client, repo, sid)
     order, = await call(keel, ("keel_session_next", {"wait": 0}))
     assert tid in order
     assert len(client.get("/sessions", params={"project": "demo"}).json()["sessions"]) == 1

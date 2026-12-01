@@ -43,6 +43,17 @@ CHOICE_INFO = [
     {"name": "stop", "label": "Stop the flow", "description": "end the flow here; nothing is committed",
      "why": "optional", "default": False},
 ]
+# #267 a flow bound to one session: another connection is a person's choice that names it (runtime/switches.py)
+BOUND_CHOICES = ["wait", "switch", "move", "stop"]
+BOUND_INFO = [
+    CHOICE_INFO[0],
+    {"name": "switch", "label": "Run this step on an API connection you pick", "description":
+        "only a person picks it: keel's own agent does this one step there (your API key, tokens are used); the next "
+        "step goes back to the session", "why": "none", "default": False},
+    {"name": "move", "label": "Move this flow to another connected session", "description":
+        "only a person picks it: the work order goes to that session from now on", "why": "none", "default": False},
+    CHOICE_INFO[2],
+]
 INSTRUCTIONS_MAX = 40_000
 FINDINGS_MAX = 60
 
@@ -100,7 +111,7 @@ def work_order(comp, step, state, kind: str, key: str, meta: dict) -> dict:
     return order
 
 
-def question(step, kind: str, order: dict) -> dict:
+def question(step, kind: str, order: dict, comp=None) -> dict:
     what = {"plan": "plan the change (read only)", "build": "build the approved plan, tests first",
             "fix": "fix what made keel's test run fail"}[kind]
     return {"step": step.id, "kind": "session", "title": TITLES[kind],
@@ -110,13 +121,39 @@ def question(step, kind: str, order: dict) -> dict:
                        "key), or stop the flow."),
             "options": ["approve", "reject"], "choices": list(CHOICES), "choice_info": [dict(c) for c in CHOICE_INFO],
             "labels": {"approve": "Keep waiting", "reject": "Stop the flow"},
-            "summary": [f"⏳ {SAID[kind]}", "◆ no tokens used while it waits"], "order": order}
+            "summary": [f"⏳ {SAID[kind]}", "◆ no tokens used while it waits"], "order": order,
+            **(_bound(comp) if comp is not None else {})}
+
+
+def _bound(comp) -> dict:
+    """#267 a flow bound to one session: the person-only choices and the API connections they may pick."""
+    from ..models import connection as conn_mod
+    from . import pending
+
+    conn = comp.ctx.connection
+    if not conn_mod.is_session(conn):
+        return {}
+    tg = [{"name": t["name"], "label": t["label"]} for t in pending.targets(comp.ctx)]
+    return {"choices": list(BOUND_CHOICES), "choice_info": [dict(c) for c in BOUND_INFO], "person_choices": ["switch", "move"],
+            "targets": tg, "session": conn.get("session"), "connection": conn_mod.label(conn)}
 
 
 async def run(comp, i: int, step, state):
     """The step with a connected session. Returns (update, goto) like every step kind."""
     ctx = comp.ctx
     data = dict(state.get("data") or {})
+    sw = comp._switch_of(state, step)
+    if sw:
+        # #267 a person chose another connection for this one step: keel's own agent runs it there (Compiler._dispatch)
+        from ..models import connection as conn_mod
+
+        upd, goto = await comp._agent_step_now(i, step, state)
+        out = dict(upd.get("data") or data)
+        log = list(out.get("session_log") or [])
+        log.append({"step": step.id, "kind": kind_of(step, state), "by": conn_mod.label(sw.get("to")), "at": _at(),
+                    "status": "done", "summary": f"This step ran on {conn_mod.label(sw.get('to'))} ({sw.get('by') or 'a person'} chose it)."})
+        out["session_log"] = log[-40:]
+        return {**upd, "data": out}, goto
     if data.get("session_harness") == step.id:
         # the person chose "run this step on keel's harness": this one run is keel's own agent step
         data.pop("session_harness", None)
@@ -132,7 +169,7 @@ async def run(comp, i: int, step, state):
     key = order_key(step, state)
     snap, meta = await asyncio.to_thread(sessions.take_or_load, ctx.root, ctx.thread_id, key)
     order = work_order(comp, step, state, kind, key, meta)
-    answer, extra = comp._ask(state, question(step, kind, order), gate="session")
+    answer, extra = comp._ask(state, question(step, kind, order, comp), gate="session")
     answer = answer or {}
     payload = answer.get("payload") or {}
     choice = payload.get("choice")
@@ -144,7 +181,21 @@ async def run(comp, i: int, step, state):
         why = (answer.get("why") or "").strip()
         note = "stopped while it waited for the connected session" + (f": {why}" if why else "")
         return {**extra, "status": "stopped", "note": note[:300], "error": note[:500]}, END
-    if report is None and choice == "harness":
+    if report is None and choice == "switch":
+        # #267 checked at the resume (a person, this visit, a listed and ready target): the next run of this step runs on it
+        target = answer.get("switch_to")
+        if isinstance(target, dict):
+            _decided(ctx, step, "switch", answer.get("why"))
+            await asyncio.to_thread(sessions.drop_snapshot, ctx.thread_id, key)
+            from ..models import connection as conn_mod
+
+            sw = {"step": step.id, "to": target, "attempt": answer.get("attempt"), "by": by}
+            return {**extra, "data": {**data, "switch": sw},
+                    "note": f"{step.name}: runs on {conn_mod.label(target)} this once ({by} chose it)"}, step.id
+    if report is None and choice == "move":
+        _decided(ctx, step, "move", answer.get("why"))
+        return {**extra, "note": f"{step.name}: moved to {ctx.connection.get('label') or 'another session'}; waits for it"}, step.id
+    if report is None and choice == "harness" and not _bound(comp):
         _decided(ctx, step, "harness", answer.get("why"))
         await asyncio.to_thread(sessions.drop_snapshot, ctx.thread_id, key)
         return {**extra, "data": {**data, "session_harness": step.id},

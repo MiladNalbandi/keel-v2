@@ -32,5 +32,5 @@ class InboxController(private val inbox: InboxService) {
     @PostMapping("/{tid}/act")
     fun act(@PathVariable tid: String, @RequestBody body: InboxAct, request: HttpServletRequest): JsonNode =
         inbox.act(tid, body, mayDecide = request.getAttribute(LocalAuth.WHO_ATTR) != "mcp" ||
-            request.getAttribute(McpLevelGuard.LEVEL_ATTR) == "admin")
+            request.getAttribute(McpLevelGuard.LEVEL_ATTR) == "admin", person = LocalAuth.isPerson(request))
 }

@@ -59,6 +59,7 @@ class FlowState(TypedDict, total=False):
     rounds: dict                # {branch step id: send-backs so far} for a branch with `rounds`
     sendbacks: dict             # {"<gate id>:<ac or item id>": send-backs in a row} (Compiler._sendbacks)
     output: str | None          # the head of what the last code step's actions printed (commands, staged files)
+    pending: dict | None        # #267 a connection pause a step left, with what was about to run (runtime/pending.py)
 
 
 @dataclass
@@ -77,6 +78,18 @@ class ThreadContext:
     # keel 0.18.64 the other projects registered in this keel [{id, name, root}]: the agents read them, never change them
     other_projects: list[dict] = field(default_factory=list)
     keys: dict[str, str] = field(default_factory=dict)   # memory only, never stored
+    # #267 the one connection this flow runs on (models/connection.py): stored with the thread, {"kind": "legacy"} for a
+    # flow from before it. Every model call of the flow goes there (Compiler._model, Compiler._dispatch).
+    connection: dict[str, Any] = field(default_factory=lambda: {"kind": "legacy"})
+    # #267 the ready connections the api named with the last start, resume or continue (["claude", "local:gpu"]):
+    # the targets a person may pick when a flow on a session needs keel's own agent. Memory only.
+    ready_connections: list[dict] = field(default_factory=list)
+    # #267 the keys of a person's open one-step switch, per attempt (runtime/switches.py). Memory only.
+    switch_keys: dict[str, dict] = field(default_factory=dict)
+    # #267 the person's approvals that are active now: attempt -> the approved target (from keel_thread_switches, never
+    # from the graph's state or from the keys); a switch counts only while it is here
+    switch_active: dict[str, dict] = field(default_factory=dict)
+    on_switch_closed: Any = None                         # (attempt) -> None: the Engine closes the switch's row
     bus: EventBus | None = None
     # Agent results of a parallel step whose other agents failed: "try again" re-runs the node from the top
     # (LangGraph), and only the failed agents should run again. Memory only; cleared when the step finishes.
@@ -104,6 +117,7 @@ class ThreadContext:
     synced_base: str | None = None
     # start_flow: async (workflow id, seed, link to this thread) -> the new thread's id (set by the Engine)
     spawn: Any = None
+    find_child: Any = None      # #267 the child a step already started (Engine.child_of): a restart never starts two
     # Run modes (runtime/run_mode.py): the id of the question a resume answers (the user's answer wins over the mode),
     # and how often keel approved each question by itself in this run (memory only; a rewind clears it).
     resume_qid: str | None = None

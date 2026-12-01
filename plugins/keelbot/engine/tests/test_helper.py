@@ -987,3 +987,32 @@ def test_the_compact_route_passes_the_logins_and_answers_a_model_error_in_words(
     r = client.post(f"/helper/sessions/{s['id']}/compact")
     assert r.status_code == 502
     assert "not logged in" in r.json()["error"] and r.json()["hint"] == "Save a login."
+
+
+# ------------------------------------------------------------------ #267 a flow's fix chat stays on the flow's model
+
+def test_a_flows_keelbot_fix_runs_on_the_model_the_flow_pinned_even_with_keel_fake(client, repo, monkeypatch):
+    """KEEL_FAKE=1 is set (conftest), and the flow pinned a real model to its connection: the fix chat's turn asks
+    that model as it is, never the fake one (models.effective would make it fake)."""
+    import keel_plugin_keelbot
+
+    asked = []
+    real = helper.models.runner_for
+
+    def runner_for(model):
+        asked.append(dict(model))
+        return real({"provider": "fake", "mode": "api", "model": "fake"})      # the answer itself: the fake model's
+    monkeypatch.setattr(helper.models, "runner_for", runner_for)
+    pinned = {"provider": "claude", "mode": "api", "model": "sonnet"}
+    got = client.portal.call(lambda: keel_plugin_keelbot._RUNNER.flow_fix(
+        project="demo", root=str(repo), model=pinned, keys={"claude": "sk-ant-test"}, text="Make the suite pass",
+        thread="t-267", title="Fix: integration"))
+    assert got["session"]
+    assert asked and all(m["provider"] == "claude" and m["model"] == "sonnet" for m in asked), asked
+    assert keel_plugin_keelbot._RUNNER.pinned == {}                     # nothing kept after the turn
+
+    # a person's own chat still resolves its model as before (KEEL_FAKE: the fake model)
+    asked.clear()
+    s = new_session(client, repo)
+    ask(client, s["id"], "Where does it start?")
+    assert asked and all(m["provider"] == "fake" for m in asked), asked

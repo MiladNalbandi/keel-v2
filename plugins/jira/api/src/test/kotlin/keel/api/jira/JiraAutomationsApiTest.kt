@@ -79,6 +79,7 @@ class JiraAutomationsApiTest : ApiTest() {
         FakeJudge.reset()
         github.reset()
         delete("/api/secrets/GITHUB_TOKEN")
+        delete("/api/secrets/ANTHROPIC_API_KEY")
     }
 
     private fun ev(type: String, pid: String, tid: String, step: String? = null, data: Map<String, Any?> = emptyMap()) =
@@ -98,7 +99,9 @@ class JiraAutomationsApiTest : ApiTest() {
         val (pid, _) = newProject(name)
         put("/api/projects/$pid/jira", mapOf("kind" to "cloud", "base_url" to cloud.url, "email" to cloud.email, "token" to cloud.token,
             "project_key" to "SHOPS") + extra).andExpect(status().isOk)
-        put("/api/projects/$pid/settings", mapOf("default_model" to mapOf("provider" to "claude", "mode" to "subscription", "model" to "sonnet")))
+        // #267 a flow starts only on a ready connection: the model's provider (Anthropic) has its key
+        put("/api/secrets/ANTHROPIC_API_KEY", mapOf("value" to "sk-ant-jira-test")).andExpect(status().isOk)
+        put("/api/projects/$pid/settings", mapOf("default_model" to mapOf("provider" to "claude", "mode" to "api", "model" to "sonnet")))
             .andExpect(status().isOk)
         return pid
     }

@@ -139,6 +139,11 @@ def status(api: KeelApi, project: str | None = None) -> str:
     out = [head, f"flow      {_flow_name(thread, workflow)} · \"{thread.get('title', '')}\" · {thread.get('status')} · thread {thread.get('thread_id')}",
            f"step      {thread.get('current') or '-'} · phase {thread.get('phase') or 'none'}" + (f" · {thread['ac']}" if thread.get("ac") else "")
            + (f" · run mode {thread['run_mode']}" if thread.get("run_mode") not in (None, "", "manual") else "")]
+    conn = thread.get("connection") or {}
+    if conn.get("label"):
+        # #267 the one connection every step runs on (a person's switch for one step says so)
+        sw = conn.get("switch") or {}
+        out.append(f"runs on   {conn['label']}" + (f" · step {sw.get('step')} on {sw.get('label')} (a person chose it)" if sw else ""))
     if thread.get("base_behind"):
         out.append(f"WARNING   the flow started from an old base: {thread['base_behind']}")     # 0.22.0
     acs = thread.get("acs") or []

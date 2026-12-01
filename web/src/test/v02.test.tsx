@@ -396,6 +396,7 @@ describe("Flow v0.2", () => {
         cap_tokens: 250000,
         on_cap: "stop",
         run_mode: "manual",
+        connection: "fake", // #267 the project default's connection, picked in Run with
       }),
     );
     expect(calls("PUT", "/api/projects/yegi/settings")).toHaveLength(0);

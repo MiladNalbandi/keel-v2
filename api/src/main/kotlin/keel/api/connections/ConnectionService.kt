@@ -42,6 +42,12 @@ class ConnectionService(
         return if (!env.isNullOrBlank()) true to "from the environment" else false to null
     }
 
+    /** #267 is this provider's connection set up (a key, a login, a server)? The same rule Connections shows. */
+    fun isSetUp(provider: String): Boolean = provider == "fake" || keyView(provider).first
+
+    /** #267 keel knows this computer's own GitHub login works for Copilot (a Test passed without a token). */
+    fun copilotMachineLogin(): Boolean = secrets.copilotKeyHint() == null && machineLoginHint() != null
+
     /**
      * 0.31 GitHub Copilot without a token of keel's: the Copilot SDK finds this computer's own GitHub login (the
      * Copilot CLI's or gh's). keel learns that it works from a Test that passed without a token, and forgets it when

@@ -174,6 +174,19 @@ class LocalModelsApiTest : ApiTest() {
         val keys = engine.lastBody("/threads")!!["keys"]
         assertThat(mapper.readTree(keys["local"].asText())["endpoints"][0]["name"].asText()).isEqualTo("ollama")
         assertThat(keys.has("claude")).isFalse()
+
+        // #267 the connection decides where the code goes: a start that names a cloud connection is refused, and Run with
+        // (and a person's switch) never offers one, even with its key saved
+        put("/api/secrets/ANTHROPIC_API_KEY", mapOf("value" to "sk-ant-local-only")).andExpect(status().isOk)
+        try {
+            val named = post("/api/projects/$pid/flows", mapOf("workflow_id" to "feature", "title" to "Secret code", "connection" to "claude"))
+                .andExpect(status().isBadRequest).json()
+            assertThat(named["error"].asText()).contains("local models only").contains("connection")
+            val run = get("/api/projects/$pid/flow-connections").json()
+            assertThat(run["ready"].map { it["provider"].asText() }).doesNotContain("claude")
+        } finally {
+            delete("/api/secrets/ANTHROPIC_API_KEY")
+        }
     }
 
     @Test

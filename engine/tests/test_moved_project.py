@@ -71,6 +71,8 @@ async def test_running_threads_wait_for_the_api_after_a_restart(tmp_path, monkey
     launched = []
     monkeypatch.setattr(eng2, "_launch", lambda tid, inp, cfg=None: launched.append(tid))
     monkeypatch.setattr(eng2, "state", lambda tid: _async({"thread_id": tid}))
+    # a flow that was running has a checkpoint (#267: one with none was cut off while it started)
+    monkeypatch.setattr(eng2, "_has_checkpoint", lambda tid: _async(True))
     await eng2.open(resume_running=True)
     assert eng2.pending == {"t1"} and launched == []
     await eng2.continue_after_restart("t1", {"claude_oauth": "tok"}, str(repo))

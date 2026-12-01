@@ -36,8 +36,10 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from .. import addons, agent_names, extensions, models, rules
+from . import pending as pending_mod
 from . import doc_history, kept_skips, md, review_config, test_scope, thread_models
 from ..models import catalog
+from ..models import connection as conn_mod
 from ..models.base import AgentRequest, AgentResult, ModelError
 from ..models.stream import DeltaThrottle
 from ..rules import checks as rule_checks
@@ -557,15 +559,24 @@ class Compiler(AgentMixin, FindingsMixin, CodeMixin, GateMixin):
 
             first = doctor.answer_first(self, step, run_state, "crash")   # #101 part 3 a Stop is read before the step reruns
             try:
-                if first:
+                if pending_mod.of(run_state, step.id):
+                    # #267 a connection pause this step left: its question is this run's only one, answered before
+                    # the step's own code runs again (runtime/pending.py)
+                    update, goto = await pending_mod.answer(self, i, step, run_state, lambda st: fn(i, step, st))
+                elif first:
                     update, goto = first
                 else:
                     update, goto = await fn(i, step, run_state)
             except (asyncio.CancelledError, GraphBubbleUp):
                 raise
+            except (conn_mod.NotConnected, conn_mod.NeedsSwitch) as exc:
+                # never asked here (the run may have taken an answer already): the pause is written into the state
+                # with what was about to run, and the step's next run asks it first
+                update, goto = pending_mod.leave(self, step, run_state, exc), step.id
             except Exception as exc:
                 # #101 part 3 the flow doctor: repair what keel can, else wait for the person's Retry or Stop
                 update, goto = await doctor.treat(self, i, step, run_state, lambda: fn(i, step, run_state), exc)
+            self._close_switch(step, run_state, update, goto)
             by_kind, by_name = doc_history.who(step)
             doc_history.after_step(ctx.emit, ctx.root, docs_before, by_kind, by_name, phase, step.id,
                                    (state.get("data") or {}).get("started_via"))
@@ -728,7 +739,11 @@ class Compiler(AgentMixin, FindingsMixin, CodeMixin, GateMixin):
 
     # ------------------------------------------------------------ models
 
-    def _model(self, state: FlowState, step: Step, agent: str) -> dict:
+    def _model(self, state: FlowState, step: Step, agent: str) -> dict | None:
+        return self._model_full(state, step, agent)[0]
+
+    def _model_full(self, state: FlowState, step: Step, agent: str) -> tuple[dict | None, str | None]:
+        """(the model this call gets, the model of another connection it replaced or None)."""
         m = None
         if state.get("model_override"):
             m = state["model_override"]
@@ -747,8 +762,87 @@ class Compiler(AgentMixin, FindingsMixin, CodeMixin, GateMixin):
         # A model the flow was switched to (a cap's cheaper model, an escalation) or the person's pick for the step wins.
         if (m and not state.get("model_override") and not self.ctx.models.get(thread_models.step_key(step.id))
                 and (review_config.final_step(step, agent) or review_config.deep_check(step, state))):
-            m = review_config.final_model(self.ctx.root, m)
-        return models.effective(m)
+            raised = review_config.final_model(self.ctx.root, m)
+            # #267 a final model on another connection is not used: the step stays on its own model
+            m = raised if conn_mod.same(self.ctx.connection, raised) else m
+        return self._pinned(state, step, m)
+
+    def _switch_of(self, state: FlowState, step: Step) -> dict | None:
+        """A person's open one-step switch for this step (runtime/switches.py), or None. Only an approval keel took itself
+        counts: its attempt is active in ctx.switch_active (keel_thread_switches: set by switches.check, loaded with the
+        context, reconciled by switches.recover), and its target comes from there. Its keys may be missing (then the
+        call pauses on that target). A `switch` in the state from anywhere else (a caller's start data, a checkpoint
+        from before a rewind) is nothing."""
+        sw = (state.get("data") or {}).get("switch")
+        if not (isinstance(sw, dict) and sw.get("step") == step.id):
+            return None
+        target = self.ctx.switch_active.get(str(sw.get("attempt") or ""))
+        # the approval and its target come from keel's own record, never from the state; its keys may still be missing
+        # (after a restart): then the call pauses on that target (_dispatch), it does not go back to the session
+        return {**sw, "to": target} if target else None
+
+    def _dispatch(self, state: FlowState, step: Step, model: dict | None) -> tuple[dict, dict]:
+        """#267 the one guard right before a model call of this flow (an agent call, a re-ask, the librarian repair,
+        the ladder's investigator, a KeelBot fix): (the model, the keys this call gets). Raises NeedsSwitch (a flow on a
+        connected session, and no person chose another connection for this step) or NotConnected (the connection is
+        not ready). Both are BaseExceptions: the node wrapper turns them into the flow's pending pause."""
+        conn = self.ctx.connection
+        if conn_mod.is_legacy(conn):
+            return model, dict(self.ctx.keys)
+        sw = self._switch_of(state, step)
+        target = sw["to"] if (sw and conn_mod.is_session(conn)) else conn
+        if model is None or conn_mod.is_session(target):
+            raise conn_mod.NeedsSwitch(f"{step.name} needs keel's own agent, and this flow runs on {conn_mod.label(conn)}.", conn)
+        keys = dict(self.ctx.keys)
+        if sw:
+            keys.update(self.ctx.switch_keys.get(str(sw.get("attempt")), {}))
+        why = conn_mod.ready(target, keys)
+        if why:
+            raise conn_mod.NotConnected(why, target)
+        if not conn_mod.same(target, model):        # pin never gives one; a call that got here otherwise is refused
+            raise conn_mod.NotConnected(f"{conn_mod.model_label(model)} is not on the connection {conn_mod.label(target)}.", target)
+        return model, conn_mod.dispatch_keys(target, keys)
+
+    def _close_switch(self, step: Step, state: FlowState, update: dict, goto) -> None:
+        """#267 a person's one-step switch ends in the checkpoint that leaves its step (or stops the flow): the attempt's
+        keys go, and the next step runs on the flow's own connection again (runtime/switches.py closes the row)."""
+        data = update.get("data") if isinstance(update.get("data"), dict) else (state.get("data") or {})
+        sw = data.get("switch") if isinstance(data, dict) else None
+        if not (isinstance(sw, dict) and sw.get("step") == step.id):
+            return
+        if goto == step.id and update.get("status") not in ("stopped", "failed"):
+            return
+        update["data"] = {k: v for k, v in data.items() if k != "switch"}
+        attempt = str(sw.get("attempt") or "")
+        self.ctx.switch_keys.pop(attempt, None)
+        self.ctx.switch_active.pop(attempt, None)
+        self.ctx.emit("connection.switch_closed", step=step.id, data={"attempt": attempt, "to": conn_mod.label(sw.get("to"))})
+        if getattr(self.ctx, "on_switch_closed", None):
+            self.ctx.on_switch_closed(attempt)
+
+    def _connection_line(self, state: FlowState, step: Step, pinned_from: str | None) -> dict:
+        """#267 what a step's agent.started says about the connection: the flow's, a person's switch for this step, and
+        the agent's own model it replaced."""
+        conn = self.ctx.connection
+        if conn_mod.is_legacy(conn):
+            return {}
+        out: dict = {"connection": conn_mod.label(conn), "connection_name": conn_mod.name(conn)}
+        sw = self._switch_of(state, step)
+        if sw and conn_mod.is_session(conn):
+            out.update(switched_to=conn_mod.label(sw["to"]), switched_by=sw.get("by") or "a person")
+        if pinned_from:
+            out["pinned_from"] = pinned_from
+        return out
+
+    def _pinned(self, state: FlowState, step: Step, m: dict | None) -> tuple[dict | None, str | None]:
+        """#267 (model, what it replaced): the flow's connection decides (thread_models.pin). A legacy flow keeps
+        models.effective (KEEL_FAKE, the fake model for none); a new flow decided that at its start (4.8). None: a flow
+        on a connected session, and no person's switch covers this step (Compiler._dispatch asks)."""
+        conn = self.ctx.connection
+        if conn_mod.is_legacy(conn):
+            return models.effective(m), None
+        got, was = thread_models.pin(conn, m, self._switch_of(state, step))
+        return ({**got, "mode": "api"} if got else None), was
 
     def _ask(self, state: FlowState, question: dict, gate: str | None = None, review: str | None = None) -> tuple[dict, dict]:
         """interrupt() for any pause, plus what every answer may carry: payload.unlock {path, phase}.
@@ -888,6 +982,8 @@ def _real_cheaper(ctx):
     """The cheaper model for a budget switch, but never the fake model for a flow that runs real models: the fake model
     writes example files (the settings default once was fake). None means keel pauses and asks instead."""
     cheaper = ctx.settings.get("cheaper_model")
+    if cheaper and not conn_mod.same(getattr(ctx, "connection", None), cheaper):
+        return None        # #267 a cheaper model on another connection is not used: keel pauses and asks
     if not cheaper or cheaper.get("provider") != "fake":
         return cheaper
     models = [m for m in (ctx.models or {}).values() if isinstance(m, dict)]
