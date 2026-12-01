@@ -27,7 +27,7 @@ describe("Code", () => {
     expect(calls("POST", "/api/projects/ludus-engine/repo/update-from-base")).toHaveLength(1);
 
     db.update = { ok: true, merged: false, conflicts: ["api/ScoreController.kt", "web/App.tsx"], output: "CONFLICT (content)" };
-    await user.click(screen.getByRole("button", { name: "Update from main" }));
+    await user.click(await screen.findByRole("button", { name: "Update from main" }));
     const box = await screen.findByText("Not updated: 2 files conflict with main.");
     const alert = box.closest(".errbox") as HTMLElement;
     expect(within(alert).getByText("api/ScoreController.kt")).toBeInTheDocument();
@@ -166,8 +166,10 @@ describe("Code page: Focus and KeelBot's room", () => {
     const user = userEvent.setup();
     location.hash = "#/repo";
     render(<App />);
+    // the head's buttons come with the repository's state, after the heading
+    const update = await screen.findByRole("button", { name: "Update from main" });
     const head = (await screen.findByRole("heading", { name: "Code" })).closest(".top") as HTMLElement;
-    expect(within(head).getByRole("button", { name: "Update from main" })).toBeInTheDocument();
+    expect(head).toContainElement(update);
     expect(screen.queryByRole("button", { name: "KeelBot only" })).toBeNull();
     expect(within(head).queryByRole("button", { name: /Focus/ })).toBeNull();
     expect(within(head).queryByRole("button", { name: /Rebuild/ })).toBeNull();
