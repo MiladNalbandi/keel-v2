@@ -1270,7 +1270,7 @@ def _notes_build(a: ActionInput, cfg: dict | None) -> str | None:
 
 
 def _write_config(a: ActionInput) -> ActionResult:
-    f = Path(a.root) / ".keel" / "config.yml"
+    f = layout.keel_file(a.root, ".keel/config.yml", write=True)
     stored = {k: v for k, v in (a.init or {}).items() if k not in INIT_RUN_ONLY}
     if f.exists():
         # 0.18.22 a re-run records the new answers (init: block only; the rest of the file is left as it is)
@@ -1325,7 +1325,7 @@ async def ladder(a: ActionInput) -> ActionResult:
     if unchecked:
         # keel v1 writes a rung the user accepted (or left out) into the runbook as not checked
         lines += ["## Not checked", "", *[f"- {r['n']}. {r['name']}: {r.get('detail')}" for r in unchecked], ""]
-    f = Path(a.root) / layout.resolve(a.root).runbook
+    f = layout.project_file(a.root, layout.resolve(a.root).runbook, write=True)
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text("\n".join(lines))
     passed = sum(r["status"] == "pass" for r in rungs)

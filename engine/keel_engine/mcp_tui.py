@@ -349,6 +349,21 @@ def keelbot_changes(api: KeelApi, chat: str, project: str | None = None, diffs: 
     return "\n".join(out)
 
 
+def keelbot_precheck(api: KeelApi, chat: str, *_a, project: str | None = None, keep: bool = True) -> str | None:
+    """#222 keep / undo of a chat keel does not know (the api's 404), or with no change left: keel says so before it asks
+    anyone. Other refusals and keel down raise: then keel asks as before."""
+    p = _project(api, project)
+    try:
+        rows = api.get(f"/projects/{p['id']}/helper/sessions/{_q(chat)}/changes") or []
+    except ApiError as exc:
+        if exc.status == 404:
+            return f"KeelBot has no chat {chat} in {p['id']}."
+        raise
+    if not rows:
+        return f"KeelBot changed no file in chat {chat} that is not {'kept' if keep else 'kept or put back'} already."
+    return None
+
+
 def keelbot_keep(api: KeelApi, chat: str, paths: list[str] | None = None, message: str = "", project: str | None = None) -> str:
     p = _project(api, project)
     body: dict[str, Any] = {}

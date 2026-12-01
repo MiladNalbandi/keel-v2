@@ -73,7 +73,7 @@ def spec_path(a) -> str | None:
     file named after the title."""
     root = Path(a.root)
     known = a.state.get("spec")
-    if known and (root / known).is_file():
+    if known and layout.project_file(a.root, known).is_file():
         return known
     if git.is_repo(a.root):
         found = [f for f in git.dirty(a.root) if f.endswith(".md") and "spec" in f.lower() and (root / f).is_file()]
@@ -81,10 +81,11 @@ def spec_path(a) -> str | None:
             return max(found, key=lambda f: (root / f).stat().st_mtime)
     # every spec folder of the project's layout (keel_engine/layout.py), its own first: a mixed project has two
     for d in layout.resolve(a.root).spec_dirs:
-        if (root / d).is_dir():
-            mine = [p for p in (root / d).glob("*.md") if _slug(a.title, 30) in p.stem]
+        folder = layout.project_file(a.root, d)
+        if folder.is_dir():
+            mine = [p for p in folder.glob("*.md") if _slug(a.title, 30) in p.stem]
             if mine:
-                return str(max(mine, key=lambda p: p.stat().st_mtime).relative_to(root))
+                return str(Path(d) / max(mine, key=lambda p: p.stat().st_mtime).name)
     return None
 
 
@@ -309,7 +310,7 @@ def preflight_warnings(a, cfg: dict) -> list[str]:
     # 0.18.64 a keel v1 flow nobody runs any more still blocks commits through keel v1's hooks
     left = v1_state.leftover(a.root)
     docker = docker_warning(a, cfg)
-    if not (root / ".keel" / "config.yml").is_file():
+    if not layout.keel_file(a.root, ".keel/config.yml").is_file():
         return [w for w in (left, docker) if w]
     out: list[str] = [w for w in (left, docker) if w]
     cmds = cfg.get("commands") or {}
@@ -376,7 +377,7 @@ def api_only(a, spec: str | None, text: str) -> tuple[str, list[str]]:
     for ac in web:
         text = rewrite_criterion(text, ac, "API")
     if spec:
-        (Path(a.root) / spec).write_text(text)
+        layout.project_file(a.root, spec, write=True).write_text(text)
     return text, web
 
 
@@ -462,7 +463,7 @@ def spec_freeze(a):
     spec = spec_path(a)
     if not spec:
         return _fail("There is no spec file to freeze.", f"Write the spec under {layout.resolve(a.root).specs}/ first.")
-    f = Path(a.root) / spec
+    f = layout.project_file(a.root, spec, write=True)
     day = _today()
     f.write_text(_frontmatter(f.read_text(errors="replace"), {"status": "frozen", "approved": day, "frozen": day}))
     r = commit(replace(a, phase="spec", title=f"spec and plan: {a.title}", paths=[spec]))
@@ -916,7 +917,7 @@ def spec_amend_commit(a):
     # the approved block changes the criteria lines it names (layer, wording): the guard and the agents read the new ones
     text, applied = apply_amendments(text)
     if applied and spec:
-        (Path(a.root) / spec).write_text(text)
+        layout.project_file(a.root, spec, write=True).write_text(text)
     text, retagged = api_only(a, spec, text)
     applied += [f"{ac} [WEB] → [API] (no separate web tests)" for ac in retagged]
     # the build order stays as it is (the plan's, or as the person or keel moved it); new criteria go after the rest

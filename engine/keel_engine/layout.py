@@ -59,7 +59,8 @@ class Layout:
     def knowledge_file(self, root: str | Path, section: str) -> str:
         """The section's file to read: the layout's own, else one in another knowledge folder, else the layout's."""
         for d in self.knowledge_dirs:
-            if (Path(root) / d / f"{section}.md").is_file():
+            f = project_file_or_none(root, f"{d}/{section}.md")
+            if f is not None and f.is_file():
                 return f"{d}/{section}.md"
         return f"{self.knowledge}/{section}.md"
 
@@ -70,8 +71,8 @@ class Layout:
 def raw_config(root: str | Path) -> dict:
     """The project's .keel/config.yml as written (no defaults), {} when it is missing or unreadable."""
     try:
-        data = yaml.safe_load((Path(root) / ".keel" / "config.yml").read_text())
-    except (OSError, yaml.YAMLError):
+        data = yaml.safe_load(keel_file(root, ".keel/config.yml").read_text())
+    except (OSError, yaml.YAMLError, KeelPathError):
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -95,7 +96,8 @@ def _sub(cfg: dict, sec: str, key: str) -> str | None:
 def _existing(root: Path, first: str, others: tuple[str, ...] | list[str], is_file: bool = False) -> tuple[str, ...]:
     out: list[str] = [first]
     for d in others:
-        if d and d not in out and ((root / d).is_file() if is_file else (root / d).is_dir()):
+        f = project_file_or_none(root, d) if d else None     # a config may name a .keel path keel does not keep
+        if f is not None and d not in out and (f.is_file() if is_file else f.is_dir()):
             out.append(d)
     return tuple(out)
 
@@ -144,7 +146,7 @@ def resolve(root: str | Path, cfg: dict | None = None) -> Layout:
     knowledge_dirs = _existing(r, p["knowledge"], [REPO["knowledge"], HIDDEN["knowledge"]])
     adr_dirs = _existing(r, p["adr"], [REPO["adr"], HIDDEN["adr"]])
     runbooks = tuple(x for x in _existing(r, p["runbook"], [REPO["runbook"], HIDDEN["runbook"]], is_file=True)
-                     if (r / x).is_file())
+                     if (f := project_file_or_none(r, x)) is not None and f.is_file())
     return Layout(name, p["specs"], p["knowledge"], p["adr"], p["runbook"], p["claude"], spec_dirs, knowledge_dirs,
                   adr_dirs, runbooks, link, missing)
 
@@ -158,7 +160,94 @@ def hide(root: str | Path, lay: Layout | None = None) -> bool:
     Untracked files only: a .keel/config.yml committed before stays tracked (`git rm -r --cached .keel` untracks it)."""
     from .tools import git
 
+    from . import projects
+
     lay = lay or resolve(root)
-    if not lay.hidden:
+    if not lay.hidden or projects.mode_of(root) == "store":     # store: keel's files are not in the project at all
         return False
     return git.exclude(str(root), EXCLUDE, f"keel (layout {lay.name}): keel's files stay out of git")
+
+
+# ------------------------------------------------------------------ keel_file: where a keel file really is (#246)
+
+# The parts of .keel/ agents may read and write (specs, knowledge, …); every other name (config.yml, rules/, lenses/,
+# dod.md, state, …) is keel's private part. docs/ is a `memory.dir` such as .keel/docs/knowledge.
+STORE_DOCS = frozenset({"specs", "knowledge", "adr", "RUNNING.md", "CLAUDE.md", "hunts", "hunt", "chats", "docs"})
+
+
+class KeelPathError(ValueError):
+    """A logical keel path that is not one: not under .keel/, absolute, with `..`, or leaving the store by a link."""
+
+
+def store_part(logical: str) -> str:
+    """'docs' or 'private': where `logical` (.keel/<name>/…) goes in a store."""
+    parts = logical.replace("\\", "/").split("/")
+    return "docs" if len(parts) > 1 and parts[1] in STORE_DOCS else "private"
+
+
+def _check_logical(logical: str) -> list[str]:
+    raw = str(logical).replace("\\", "/")
+    parts = raw.split("/")
+    if raw.startswith("/") or parts[0] != ".keel" or any(p in ("", ".", "..") for p in parts[1:]) or raw.startswith("~"):
+        raise KeelPathError(f"{logical!r} is not a path in keel's files (.keel/…)")
+    return parts
+
+
+def keel_file(root: str | Path, logical: str, write: bool = False) -> Path:
+    """The real file of `logical`, a path as keel names it (.keel/specs/x.md, .keel/config.yml, …), for the project at
+    `root` (or one of its flow worktrees).
+
+    legacy / export: <root>/<logical>, as before. store: <store>/docs/<rest> for the parts agents may use (STORE_DOCS),
+    <store>/private/<rest> for the others. `..`, absolute paths and links that leave the store are refused. With
+    `write`, a project keel cannot place (api down, or not a project while new projects use the store) raises
+    projects.StoreUnavailable instead of writing into the folder."""
+    from . import projects
+
+    parts = _check_logical(logical)
+    if len(parts) > 1 and parts[1] == "worktrees":
+        raise KeelPathError("keel's flow worktrees are not keel files: tools/worktrees.py base() says where they are")
+    hit = projects.store_for_write(root) if write else projects.of(root)
+    if hit is None or hit.mode != "store" or hit.store is None:
+        return Path(root).joinpath(*parts)
+    base = hit.store / store_part(logical)
+    f = base.joinpath(*parts[1:])
+    real, top = os.path.realpath(f), os.path.realpath(base)
+    if real != top and not real.startswith(top.rstrip(os.sep) + os.sep):
+        raise KeelPathError(f"{logical!r} leaves this project's keel storage")
+    return f
+
+
+def project_file(root: str | Path, rel: str | Path, write: bool = False) -> Path:
+    """The real file of `rel`, a path keel names relative to the project (`docs/specs/x.md`, `CLAUDE.md`,
+    `.keel/specs/x.md`, a layout's `specs` folder …): keel's own `.keel/…` paths through keel_file (the store in store
+    mode, issue #246), every other path in the project folder. Use it wherever keel would write `Path(root) / rel`."""
+    r = str(rel).replace("\\", "/")
+    if r.startswith(".keel/") and r.rstrip("/") != ".keel":
+        return keel_file(root, r.rstrip("/"), write)
+    return Path(root) / rel
+
+
+def project_file_or_none(root: str | Path, rel: str | Path) -> Path | None:
+    """project_file for reading a path someone named (a user, an agent, a flow's state): None instead of an error for
+    a `.keel/…` path that is not one of keel's files (`.keel/../x`, `.keel/worktrees/…`)."""
+    try:
+        return project_file(root, rel)
+    except KeelPathError:
+        return None
+
+
+def logical_of(path: str | Path) -> str | None:
+    """The logical `.keel/…` path of a file in a project's store (<KEEL_DATA>/projects/<id>/docs|private/<rest>, by its
+    real path), or None for any other path: so the rule guard treats a store's config and rules like .keel/'s."""
+    data = os.environ.get("KEEL_DATA", "").strip()
+    if not data:
+        return None
+    try:
+        rel = Path(os.path.realpath(path)).relative_to(Path(os.path.realpath(data)) / "projects")
+    except ValueError:
+        return None
+    parts = rel.parts
+    if len(parts) < 3 or parts[1] not in ("docs", "private"):
+        return None
+    logical = "/".join((".keel", *parts[2:]))
+    return logical if store_part(logical) == parts[1] else None     # docs/config.yml is no keel file

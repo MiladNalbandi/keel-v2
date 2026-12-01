@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import config
+from .. import config, layout
 
 _FRONT = re.compile(r"\A---\n(.*?)\n---\n?", re.S)
 MAX_LISTED = 80
@@ -47,7 +47,7 @@ class Skill:
 def find_skills(root: str) -> dict[str, Skill]:
     """keel's library first, then the project's own (a project skill with a library name replaces it here)."""
     found: dict[str, Skill] = {}
-    places = [(config.v2_skills(), False), (Path(root) / ".claude" / "skills", True), (Path(root) / ".keel" / "skills", True)]
+    places = [(config.v2_skills(), False), (Path(root) / ".claude" / "skills", True), (layout.keel_file(root, ".keel/skills"), True)]
     for base, project in places:
         if not base.is_dir():
             continue

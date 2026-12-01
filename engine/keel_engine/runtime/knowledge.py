@@ -46,8 +46,9 @@ WALK_MAX = 100_000
 
 def project_folder(root: str) -> str | None:
     """The project folder of one of keel's worktrees (<project>/.keel/worktrees/<name>), else None."""
-    r = str(root)
-    return r.split(WORKTREES, 1)[0] if WORKTREES in r + "/" and not r.endswith("/.keel/worktrees") else None
+    from ..tools import worktrees
+
+    return worktrees.project_of(str(root))
 
 
 def source(root: str, name: str) -> tuple[str, Path]:
@@ -55,12 +56,12 @@ def source(root: str, name: str) -> tuple[str, Path]:
     one of keel's worktrees a section git ignores there (a branch's .gitignore with .keel/) is not checked out, and
     `keel memory check` said all the sections were missing; then the project folder's file is the one."""
     rel = layout.resolve(root).knowledge_file(root, name)
-    f = Path(root) / rel
+    f = layout.project_file(root, rel)
     main = None if f.is_file() else project_folder(root)
     if main:
         mrel = layout.resolve(main).knowledge_file(main, name)
-        if (Path(main) / mrel).is_file():
-            return mrel, Path(main) / mrel
+        if layout.project_file(main, mrel).is_file():
+            return mrel, layout.project_file(main, mrel)
     return rel, f
 
 
@@ -73,8 +74,9 @@ def on_disk(root: str, rel: str) -> Path | None:
     """A cited file: in the folder, else (one of keel's worktrees) in the project folder, where the files git ignores
     are (a generated file, keel's own notes); None when neither has it."""
     for base in (root, project_folder(root)):
-        if base and (Path(base) / rel).is_file():
-            return Path(base) / rel
+        f = (layout.project_file_or_none(base, rel) or Path(base) / rel) if base else None
+        if f is not None and f.is_file():
+            return f
     return None
 
 
@@ -171,7 +173,7 @@ def enabled(root: str, cfg: dict | None = None) -> bool:
 def set_build(root: str, on: bool) -> bool:
     """Writes `knowledge.build` into .keel/config.yml (only that block; the other lines stay). False when the project
     has no config yet (nothing is created) or it already says so."""
-    f = Path(root) / ".keel" / "config.yml"
+    f = layout.keel_file(root, ".keel/config.yml")
     if not f.is_file():
         return False
     from . import rules_view

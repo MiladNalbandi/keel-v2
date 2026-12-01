@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import copy
 import os
-from pathlib import Path
 from typing import Any
 
 import yaml
@@ -252,7 +251,7 @@ def view(root: str, models: dict | None = None) -> dict:
     ship = (raw.get(KEY) or {}).get("lenses") if isinstance(raw.get(KEY), dict) else None
     from .ship import DEFAULT_LENSES
     return {
-        "configured": (Path(root) / CONFIG).is_file(),
+        "configured": layout.keel_file(root, CONFIG).is_file(),
         "stored": {k: v for k, v in stored(root).items() if k in PARTS},
         "config": cfg,
         "defaults": DEFAULTS,
@@ -380,7 +379,7 @@ def write(root: str, patch: dict, models: dict | None = None) -> dict:
     """Merge [patch] into the `review:` block of .keel/config.yml and write that block back; every other line stays.
     reset: true takes Settings › Review's parts out (keel's defaults again); the ship's `lenses` stays."""
     check(root, patch)
-    f = Path(root) / CONFIG
+    f = layout.keel_file(root, CONFIG, write=True)
     if not f.is_file():
         raise ReviewConfigError(409, "This project has no .keel/config.yml yet. Run keel init (Flow page) first: "
                                      "the review settings are kept there.")
@@ -444,7 +443,7 @@ def new_lens(root: str, body: dict, models: dict | None = None) -> dict:
     cfg = effective(root)
     if who and (who not in LETTERS or LETTERS.index(who) >= len(cfg["reviewers"])):
         raise ReviewConfigError(400, f"There is no reviewer {who}: this project has {len(cfg['reviewers'])}.")
-    if who and not (Path(root) / CONFIG).is_file():
+    if who and not layout.keel_file(root, CONFIG).is_file():
         raise ReviewConfigError(409, "This project has no .keel/config.yml yet. Run keel init (Flow page) first.")
     try:
         lens = lenses_mod.write(root, name, title, str(body.get("description") or ""), str(body.get("checklist") or ""))

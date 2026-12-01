@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-from .. import config
+from .. import config, layout
 
 log = logging.getLogger(__name__)
 
@@ -158,7 +158,7 @@ def shipped() -> list[dict]:
 
 def project_defs(root: str) -> list[dict]:
     """<root>/.keel/stacks: a <name>.yml, a <dir>/stack.yml or yml files in <dir> (what installing a pack leaves)."""
-    d = Path(root) / ".keel" / "stacks"
+    d = layout.keel_file(root, ".keel/stacks")
     if not d.is_dir():
         return []
     files = sorted(f for f in d.rglob("*.yml") if f.is_file() and len(f.relative_to(d).parts) <= 3)
@@ -274,7 +274,7 @@ def turned_off(root: str) -> set[str]:
     YAML 1.1 reads that key as false). keel's own stack that detection matched wrongly is turned off here; it stays in
     keel, only this project does not use it. 0.22.0 plus this clone's own switches (local_switches): a tracked
     config.yml is not changed by a switch, so the tree stays clean and the next flow can start."""
-    f = Path(root) / ".keel" / "config.yml"
+    f = layout.keel_file(root, ".keel/config.yml")
     try:
         doc = yaml.safe_load(f.read_text()) if f.is_file() else None
     except (OSError, yaml.YAMLError):

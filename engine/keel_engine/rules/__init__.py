@@ -380,7 +380,7 @@ def load_config(root: str | Path | None) -> dict:
 
     data = layout.raw_config(root)
     cfg = make_config(data)
-    cfg["configured"] = (Path(root) / ".keel" / "config.yml").is_file()
+    cfg["configured"] = layout.keel_file(root, ".keel/config.yml").is_file()
     cfg["packs"], cfg["pack_errors"] = load_packs(root)
     lay = layout.resolve(root, data)
     cfg["layout"] = lay.name
@@ -464,7 +464,9 @@ def _rel(path: str, root: str | None = None) -> str:
         try:
             p = str(Path(p).resolve().relative_to(Path(root).resolve()))
         except ValueError:
-            pass
+            from .. import layout
+
+            p = layout.logical_of(p) or p       # a file in a store project's storage is the .keel/… file it stands for
     return re.sub(r"^\./", "", p.replace("\\", "/"))
 
 
@@ -954,8 +956,10 @@ def compose_starts(cmd: str, depth: int = 0) -> str:
 
 
 def in_keel_worktree(root: str | None) -> bool:
-    """Is this folder one of keel's flow worktrees (<project>/.keel/worktrees/<name>)?"""
-    return bool(root) and "/.keel/worktrees/" in str(root).replace("\\", "/").rstrip("/") + "/"
+    """Is this folder one of keel's flow worktrees (<project>/.keel/worktrees/<name>, or keel's worktrees home)?"""
+    from ..tools import worktrees
+
+    return bool(root) and worktrees.is_worktree(str(root))
 
 
 def compose_in_worktree(cmd: str, root: str | None) -> Verdict | None:
@@ -1112,8 +1116,49 @@ def docker_escape(cmd: str, root: str | None = None, depth: int = 0) -> str:
 # a redirect (`>f`, `> f`, `>>f`, `2>f`; `2>&1` has no file) or sed -i / tee / perl -pi with its target
 # 0.18.65 keel's rule files in a shell command (.keel/config.yml, .keel/rules/): an agent session with no flow changed
 # base_branch with sed (the Edit tool was refused; a shell write was checked only in a flow, and only `sed -i x file`)
-RULE_PATH = re.compile(r"\.keel/(?:config\.ya?ml\b|rules\b)")
-_IN_KEEL_DIR = re.compile(r"\bcd\s+[\"']?\S*\.keel[\"']?(?:\s|;|&|$)")
+_KEEL_RULE_PATH = re.compile(r"\.keel/(?:config\.ya?ml\b|rules\b)")
+
+
+def _store_bases() -> list[str]:
+    """How a command may name keel's data folder: its value as set, its real path, and $KEEL_DATA / ${KEEL_DATA}."""
+    data = os.environ.get("KEEL_DATA", "").strip().rstrip("/")
+    if not data:
+        return []
+    return [re.escape(b) for b in dict.fromkeys((data, os.path.realpath(data).rstrip("/")))] + [r"\$\{?KEEL_DATA\}?"]
+
+
+class _RulePath:
+    """keel's rule files named in a shell command: .keel/config.yml and .keel/rules/, and (issue #246) the same files in
+    a store project's private part, <KEEL_DATA>/projects/<id>/private/. Only `search` is used (like a compiled regex)."""
+
+    def search(self, text: str):
+        hit = _KEEL_RULE_PATH.search(text)
+        if hit:
+            return hit
+        for base in _store_bases():
+            hit = re.search(base + r"/projects/[^/\s]+/private/(?:config\.ya?ml\b|rules\b)", text)
+            if hit:
+                return hit
+        return None
+
+
+class _InKeelDir:
+    """A `cd` into .keel, or (issue #246) into a store project's private part. Only `search` is used."""
+
+    def search(self, text: str):
+        hit = _KEEL_DIR_CD.search(text)
+        if hit:
+            return hit
+        for base in _store_bases():
+            hit = re.search(r"\bcd\s+[\"']?" + base + r"/projects/[^/\s\"']+/private/?[\"']?(?:\s|;|&|$)", text)
+            if hit:
+                return hit
+        return None
+
+
+RULE_PATH = _RulePath()
+_KEEL_DIR_CD = re.compile(r"\bcd\s+[\"']?\S*\.keel[\"']?(?:\s|;|&|$)")
+_IN_KEEL_DIR = _InKeelDir()
 _RULE_FILE_NAME = re.compile(r"\bconfig\.ya?ml\b|\brules/")
 _READS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "ag", "wc", "ls", "stat", "file", "diff",
           "cmp", "test", "[", "jq", "bat", "md5sum", "sha256sum", "realpath", "readlink", "echo", "printf", "true"}

@@ -31,6 +31,7 @@ import asyncio
 import concurrent.futures
 import logging
 import threading
+import time
 import uuid
 import weakref
 from typing import Callable
@@ -44,6 +45,10 @@ TIMEOUT_WHY = "Nobody answered in 10 minutes, so the command did not run."
 DENY_WHY = "The person said no to this command."
 KEEP_DECIDED = 200          # answers kept for asked() until the asker reads them
 MCP_SESSION = "mcp"         # keel2 mcp --write's questions (Claude Code): no KeelBot chat behind them
+MCP_TTL = 600               # #221 a keel2 mcp question nobody answered ends after this (mcp_confirm.INBOX_TTL)
+MCP_TIMEOUT_WHY = "Nobody answered in keel's Inbox in 10 minutes."
+ENDED_WHY = "This question ended: it was answered already, its time ended, or its command ended."
+MCP_GONE_WHY = "Every MCP server that asked this ended, so the question ended unanswered."
 
 # called once when a question ends: (question, the person's word or "" when nobody answered, the answer)
 OnAnswer = Callable[[dict, str, dict], None]
@@ -69,6 +74,11 @@ class Approvals:
         self._futures: dict[str, concurrent.futures.Future] = {}
         self._on_answer: dict[str, OnAnswer] = {}
         self.decided: dict[str, dict] = {}
+        # #221 keel2 mcp's questions: one find-or-open at a time, when each was asked, which MCP servers asked it
+        self._mcp_lock = threading.Lock()
+        self._born: dict[str, float] = {}
+        self._askers: dict[str, set[str]] = {}
+        self.clock = time.monotonic
 
     # ---- asking ------------------------------------------------------------------------------------------------
 
@@ -126,15 +136,19 @@ class Approvals:
     # ---- answering -----------------------------------------------------------------------------------------------
 
     def answer(self, qid: str, decision: str, why: str = "") -> dict:
-        """The person's answer: once | always | deny (with a reason). What "always" keeps is the asker's (on_answer)."""
+        """The person's answer: once | always | deny (with a reason). What "always" keeps is the asker's (on_answer).
+        #221 a keel2 mcp card whose 10 minutes ended is ended first: an answer to it is refused (404), so an allow given
+        after its time can never run a call."""
+        with self._mcp_lock:
+            self._expire_mcp()
         if qid not in self.questions:
-            raise ApprovalError(404, "That question was answered already, or its command ended.")
+            raise ApprovalError(404, ENDED_WHY)
         if decision not in DECISIONS:
             raise ApprovalError(400, "Answer once, always or deny.")
         deny = decision == "deny"
         ans = {"decision": "deny" if deny else "allow", "why": (why or DENY_WHY) if deny else ""}
         if not self._settle(qid, decision, ans, "denied" if deny else "approved", "person"):
-            raise ApprovalError(404, "That question was answered already, or its command ended.")
+            raise ApprovalError(404, ENDED_WHY)
         return {"id": qid, "decision": decision}
 
     def close(self, qid: str | None = None, *, session: str | None = None, why: str) -> int:
@@ -145,25 +159,81 @@ class Approvals:
 
     # ---- v0.10.0: keel2 mcp --write (Claude Code): an acting plugin tool asks the person in the Inbox, then polls
 
-    def ask_person(self, project: str, title: str, command: str) -> dict:
+    def ask_person(self, project: str, title: str, command: str, *, key: str | None = None, tool: str | None = None,
+                   op: str | None = None, what: str | None = None, client: str | None = None,
+                   asker: str | None = None) -> dict:
         """A question with no KeelBot chat behind it: the Inbox shows it like KeelBot's commands. It also sends the
-        events keel 0.15.1 sent for it (helper.permission, then helper.permission.answered), for the notification."""
+        events keel 0.15.1 sent for it (helper.permission, then helper.permission.answered), for the notification.
+
+        #221 `key` (the call's fingerprint, mcp_confirm.Tokens.key): while a question of the same project and key
+        waits, it is that question again (`reused: true`), with this client added to its card; find-or-open is one
+        step under a lock, so two MCP servers asking at the same moment make one card. `asker`: the MCP server that
+        asks; the card closes when all its askers ended (release)."""
         def answered(q: dict, _said: str, ans: dict):
             self.bus.emit("helper.permission.answered", MCP_SESSION, project, step="helper",
                           data={"id": q["id"], "decision": ans.get("decision"), "why": ans.get("why", "")})
 
-        q = self.open("plugin", project, title, command, source="mcp", session=MCP_SESSION, on_answer=answered)
+        with self._mcp_lock:
+            self._expire_mcp()
+            if key:
+                with self._lock:
+                    same = next((q for q in self.questions.values() if q.get("session") == MCP_SESSION
+                                 and q["project"] == project and q.get("key") == key), None)
+                    if same is not None:
+                        if client and client not in same.setdefault("clients", []):
+                            same["clients"].append(client)
+                            if same.get("what"):
+                                same["title"] = _card_title(same["clients"], same["what"], project)
+                        if asker:
+                            self._askers.setdefault(same["id"], set()).add(asker)
+                        return {**same, "reused": True}
+            extra = {"key": key, "tool": tool, "op": op, "what": what, "clients": [client] if client else None}
+            if what:
+                title = _card_title([client] if client else [], what, project)
+            q = self.open("plugin", project, title, command, source="mcp", session=MCP_SESSION, on_answer=answered,
+                          extra=extra)
+            with self._lock:
+                self._born[q["id"]] = self.clock()
+                if asker:
+                    self._askers[q["id"]] = {asker}
         self.bus.emit("helper.permission", MCP_SESSION, project, step="helper", data=q)
         return q
+
+    def release(self, qid: str, asker: str | None) -> bool:
+        """#221 an MCP server that asked `qid` ended (keel2 mcp's exit): when no asker is left, the question closes."""
+        with self._mcp_lock:
+            with self._lock:
+                if qid not in self.questions or self.questions[qid].get("session") != MCP_SESSION:
+                    return False
+                left = self._askers.get(qid, set())
+                left.discard(asker or "")
+                if left:
+                    return False
+            return self.close(qid, why=MCP_GONE_WHY) > 0
+
+    def _expire_mcp(self) -> None:
+        """keel2 mcp's questions have no waiter in the engine: they end MCP_TTL after they were asked."""
+        now = self.clock()
+        with self._lock:
+            old = [k for k, t in self._born.items() if now - t >= MCP_TTL and k in self.questions]
+        for k in old:
+            self._settle(k, "", {"decision": "deny", "why": MCP_TIMEOUT_WHY}, "expired", "keel")
 
     # ---- reading -------------------------------------------------------------------------------------------------
 
     def pending(self, project: str | None = None) -> list[dict]:
+        """The questions that wait (the Inbox, the api's sync). #221 keel2 mcp's cards whose time ended are ended first,
+        so a card of a client that crashed (no close at its exit) does not stay in the Inbox."""
+        with self._mcp_lock:
+            self._expire_mcp()
         with self._lock:
             return [dict(q) for q in self.questions.values() if not project or q["project"] == project]
 
     def asked(self, qid: str) -> dict:
-        """{waiting: true} until the person answers, then {decision: allow | deny, why} once."""
+        """{waiting: true} until the person answers, then {decision: allow | deny, why, status} once. #226 status:
+        approved | denied (the person) or expired | closed (nobody answered, the asker ended)."""
+        with self._mcp_lock:
+            self._expire_mcp()
         with self._lock:
             if qid in self.questions:
                 return {"id": qid, "waiting": True}
@@ -193,8 +263,12 @@ class Approvals:
             q = self.questions.pop(qid, None)
             fut = self._futures.pop(qid, None)
             hook = self._on_answer.pop(qid, None)
+            self._born.pop(qid, None)
+            self._askers.pop(qid, None)
             if q:
-                self.decided[qid] = dict(ans)
+                # #226 the status stays with the answer (as the api's row has it): an ended card (expired, closed) is
+                # never read as the person's no
+                self.decided[qid] = {**ans, "status": status}
                 while len(self.decided) > KEEP_DECIDED:
                     self.decided.pop(next(iter(self.decided)))
         if not q:
@@ -211,6 +285,12 @@ class Approvals:
 
     def _emit(self, type_: str, data: dict):
         self.bus.emit(type_, data.get("session") or data["id"], data.get("project") or "", step="approval", data=data)
+
+
+def _card_title(clients: list[str], what: str, project: str) -> str:
+    from .mcp_confirm import card_title
+
+    return card_title(clients, what, project)
 
 
 _brokers: "weakref.WeakKeyDictionary[object, Approvals]" = weakref.WeakKeyDictionary()

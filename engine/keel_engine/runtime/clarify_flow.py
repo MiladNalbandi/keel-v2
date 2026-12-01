@@ -486,7 +486,7 @@ def doc_path(root: str, title: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", (title or "clarify").lower()).strip("-")[:50] or "clarify"
     folder = f"{layout.resolve(root).specs}/clarify"
     rel, n = f"{folder}/{day}-{slug}.md", 2
-    while (Path(root) / rel).exists():
+    while layout.project_file(root, rel).exists():
         rel, n = f"{folder}/{day}-{slug}-{n}.md", n + 1
     return rel
 
@@ -545,8 +545,8 @@ def read_doc(root: str, rel: str | None) -> str | None:
     """The document's text on disk now; None when it is gone, unreadable or a symlink."""
     if not rel:
         return None
-    p = Path(root) / rel
     try:
+        p = layout.project_file(root, rel)
         return p.read_text(errors="replace") if p.is_file() and not p.is_symlink() else None
     except OSError:
         return None
@@ -559,8 +559,8 @@ def _local(t: datetime.datetime) -> str:
 def changed_at(root: str, rel: str) -> str:
     """When the file was written last, in local time with its zone ("2026-10-28 14:05 CET")."""
     try:
-        return _local(datetime.datetime.fromtimestamp((Path(root) / rel).stat().st_mtime))
-    except OSError:
+        return _local(datetime.datetime.fromtimestamp(layout.project_file(root, rel).stat().st_mtime))
+    except (OSError, layout.KeelPathError):
         return "an unknown time"
 
 
@@ -692,7 +692,7 @@ def _doc(a):
         if UPGRADE.get(kind):
             lines += [f"> {UPGRADE[kind]}", ""]
     text = "\n".join(lines)
-    path = Path(a.root) / rel
+    path = layout.project_file(a.root, rel, write=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
 
@@ -748,7 +748,7 @@ def _redraft(a):
     mk = dict(a.state.get("markers") or {})
     if isinstance(given, str) and given.strip():
         text = given if given.endswith("\n") else given + "\n"
-        path = Path(a.root) / rel
+        path = layout.project_file(a.root, rel, write=True)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
         payload["document"] = f"(written to {rel})"     # the flow state keeps every checkpoint: no second copy of it

@@ -101,8 +101,8 @@ The default does not change: with no OK given, every kind asks each time, as tod
 - Prechecks for the cases in #222: `keel_db_change` (no connection), `keel_keelbot_keep/undo` (unknown chat),
   `keel_skill_import` (bad host), the market installs (unknown name), `keel_delete_run` (flow can still resume),
   `keel_restore_doc` (no stored version), `keel_review_checkout` (branch review), `keel_pr_create` (on the base branch),
-  `keel_ci_rerun` (no GitHub token), `keel_rule_edit` (no rule name), and the review posts (`keel_review_reply` /
-  `resolve` on a branch review, unknown thread; `keel_review_merge` on a closed pull request).
+  `keel_ci_rerun` (no GitHub token; read from the CI part's `GET .../ci/github`, `set` only, at `--write`),
+  `keel_rule_edit` (no rule name), and the review posts (`keel_review_reply` / `resolve` on a branch review, unknown thread; `keel_review_merge` on a closed pull request).
 - A precheck only reads. If it fails itself (the api is down), keel asks as before (never "allowed" by an error).
 
 ### 3.3 One style for every tool (#227)
@@ -135,7 +135,8 @@ does anything:
   schema and removed before forwarding, and `OUT_OF_BAND` matched by the `__` name. Part A may ship without the
   gateway row: its blocking ask stays the gate until then.
 - A client that shows forms (elicitation) keeps its form, as today. A call covered by an OK (part B) skips the form
-  too: the person said yes already.
+  too: the person said yes already. Built (PR #280): the five part tools are the exception, they show no form and
+  ask in the Inbox only (in every confirm mode), because the Inbox card is their gate.
 
 ### 3.4 Clear words (#226)
 - A "no" from the person: "keel: not done, the person said no in keel's Inbox: <why>" for every tool, the gateway's

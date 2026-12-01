@@ -45,13 +45,20 @@ def read(root: str, values: dict) -> dict | None:
     return out
 
 
-def inside(root: str, rel: str) -> Path | None:
+def inside(root: str, rel: str, write: bool = False) -> Path | None:
     """The file for a document path, or None: not a .md file, outside the project (or, in the external layout, outside
     the folder .keel links to), or a symlink itself. As the api's DocHistoryService.inside."""
     if not rel.endswith(".md") or rel.startswith("/") or ".." in rel.split("/") or "\0" in rel:
         return None
+    from .. import layout
+
     r = Path(root)
-    f = r / rel
+    try:
+        f = layout.project_file(r, rel, write)       # a .keel/… document may be in keel's storage (#246)
+    except layout.KeelPathError:
+        return None
+    if not f.is_relative_to(r):                       # in keel's storage: keel_file checked it stays there
+        return None if f.is_symlink() else f
     bases = [r.resolve(), (r / ".keel").resolve()]
     if f.is_symlink() or not any(f.parent.resolve().is_relative_to(b) for b in bases):
         return None
@@ -59,7 +66,7 @@ def inside(root: str, rel: str) -> Path | None:
 
 
 def write(root: str, rel: str, text: str) -> Path:
-    f = inside(root, rel)
+    f = inside(root, rel, write=True)
     if f is None:
         raise ValueError(f"{rel} is not a document inside the project")
     f.parent.mkdir(parents=True, exist_ok=True)

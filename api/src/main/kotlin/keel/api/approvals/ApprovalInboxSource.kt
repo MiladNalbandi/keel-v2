@@ -42,7 +42,8 @@ class ApprovalInboxSource(private val approvals: ApprovalService) : InboxSource 
                 else if (a.source.startsWith(PLUGIN_SOURCE)) a.title.ifBlank { "An agent asks" } else "KeelBot asks to run a command",
             detail = command.take(InboxService.DETAIL_MAX), more = command.length > InboxService.DETAIL_MAX,
             options = ApprovalService.ENGINE_DECISIONS, id = a.id, since = a.createdAt,
-            permission = InboxPermission(a.id, session, command, p?.path("path")?.asText("")?.ifBlank { null }),
+            permission = InboxPermission(a.id, session, command, p?.path("path")?.asText("")?.ifBlank { null },
+                p?.path("clients")?.mapNotNull { c -> c.asText("").ifBlank { null } } ?: emptyList()),
         )
     }
 

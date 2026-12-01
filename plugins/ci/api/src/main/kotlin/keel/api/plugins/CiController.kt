@@ -18,6 +18,11 @@ class CiController(private val ci: CiService) {
     @GetMapping("/runs/{id}")
     fun run(@PathVariable pid: String, @PathVariable id: Long): JsonNode = ci.run(pid, id)
 
+    /** #222 keel_ci_rerun's precheck: is a GitHub token set. Only `set` (never the token, its hint, login or host), so
+     *  an MCP server below admin may read it (all of /api/github stays admin). */
+    @GetMapping("/github")
+    fun github(@PathVariable pid: String): Map<String, Boolean> = ci.github(pid)
+
     @PostMapping("/runs/{id}/rerun")
     fun rerun(@PathVariable pid: String, @PathVariable id: Long): JsonNode = ci.rerun(pid, id)
 

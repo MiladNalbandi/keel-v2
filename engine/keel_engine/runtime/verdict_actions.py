@@ -23,7 +23,7 @@ import shlex
 import tempfile
 from pathlib import Path
 
-from .. import extensions, rules
+from .. import extensions, layout, rules
 from ..rules import checks
 from ..tools import git, testcmd
 from ..tools.agent_tools import command_env
@@ -1075,8 +1075,8 @@ def pr_body(root: str, project: str, state: dict, title: str, base: str | None, 
     accepted coverage lines, flaky tests; v0.4.1: the gates the run mode approved by itself."""
     spec = state.get("spec")
     extract = ""
-    if spec and (Path(root) / spec).is_file():
-        extract = "\n".join((Path(root) / spec).read_text(errors="replace").splitlines()[:12])
+    if spec and (f := layout.project_file(root, spec)).is_file():
+        extract = "\n".join(f.read_text(errors="replace").splitlines()[:12])
     rows = trace_rows(root, state.get("acs") or [], base) if git.is_repo(root) else []
     cov = verdicts.latest(project, "coverage")
     gates = state.get("gates") or {}
