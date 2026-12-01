@@ -137,7 +137,7 @@ describe("Settings › Review", () => {
     location.hash = "#/settings/review";
     render(<App />);
     expect(await screen.findByRole("heading", { level: 1, name: "Review" })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /The review flow/ })).toBeChecked();
+    expect(await screen.findByRole("radio", { name: /The review flow/ })).toBeChecked();
     // the flow has no reviewer count: the classic reviewers show only when Find problems runs them
     expect(screen.queryByRole("radiogroup", { name: "Number of reviewers" })).toBeNull();
     expect(screen.getByTestId("rv-find-text")).toHaveTextContent(/^The review flow \(Standard/);   // the flow's text, not the reviewers
