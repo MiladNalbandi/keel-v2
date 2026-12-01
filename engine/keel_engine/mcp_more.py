@@ -540,6 +540,15 @@ def restore_doc(api: KeelApi, path: str, version: int | None = None, project: st
 
 # ---------------------------------------------------------------- admin
 
+def restore_doc_precheck(api: KeelApi, path: str, version: int | None = None, project: str | None = None) -> str | None:
+    """#222 no stored version to put back: keel says so before it asks anyone (restore_doc's own read)."""
+    p = _project(api, project)
+    vs = [v for v in api.get(f"/projects/{p['id']}/docs/history/versions", path=path) or [] if not v.get("deleted")]
+    if any(version is None or int(v.get("version")) == int(version) for v in vs):
+        return None
+    return f"no stored version {version or ''} of {path}. keel_specs with history=true lists them.".replace("  ", " ")
+
+
 def stop_flow(api: KeelApi, project: str | None = None, thread_id: str | None = None) -> str:
     if not thread_id:
         thread, _ = _flow(api, _project(api, project)["id"])
@@ -554,6 +563,22 @@ def delete_run(api: KeelApi, thread_id: str, project: str | None = None) -> str:
     p = _project(api, project)
     api.delete(f"/projects/{p['id']}/flows/{_q(thread_id)}")
     return f"flow {thread_id} is gone from {p['id']}'s run history (its records stay for budgets)."
+
+
+def delete_run_precheck(api: KeelApi, thread_id: str, project: str | None = None) -> str | None:
+    """#222 a flow keel would not delete (FlowService.hide): one that runs or waits, or the newest one when it stopped or
+    failed (it can still be resumed). A flow not in the recent list is left to the api."""
+    p = _project(api, project)
+    row = next((r for r in api.get(f"/projects/{p['id']}/runs", limit=100) or [] if r.get("thread_id") == thread_id), None)
+    status = (row or {}).get("status")
+    if status == "running":
+        return f"the flow {thread_id} still runs: stop it first (keel_stop_flow), or let it finish."
+    if status == "waiting":
+        return f"the flow {thread_id} waits for the person: answer it or stop it first."
+    if status in ("stopped", "failed") and row.get("latest"):
+        return (f"the flow {thread_id} can still be resumed (it is the project's newest), so it stays in the history. "
+                "Resume it, or start a new flow first.")
+    return None
 
 
 def seen_as(path: str) -> str:
@@ -695,6 +720,18 @@ def rule_install(api: KeelApi, pack: str, project: str | None = None) -> str:
     got = r.get("pack") or {}
     return (f"Installed {got.get('title', pack)} {got.get('version', '')} in .keel/rules/{pack}.yaml. Agents meet it at their "
             "next tool call; commit the file to share it.")
+
+
+def rule_edit_precheck(_api: KeelApi, op: str, pack: str | None = None, yaml_text: str | None = None,
+                       rule: str | None = None, _project: str | None = None) -> str | None:
+    """#222 a rule edit that names nothing cannot work: keel says so before it asks anyone (rule_edit's own checks)."""
+    if op in ("add", "change") and not yaml_text:
+        return "give the pack's YAML (id, name, rules)."
+    if op in ("change", "remove") and not pack:
+        return f"name the pack to {op} (pack)."
+    if op in ("off", "on") and not rule:
+        return "name the rule (a built-in id like read-twice, or pack/<id>)."
+    return None
 
 
 def rule_edit(api: KeelApi, op: str, pack: str | None = None, yaml_text: str | None = None, rule: str | None = None,

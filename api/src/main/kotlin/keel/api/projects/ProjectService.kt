@@ -39,6 +39,10 @@ data class Project(
     val configured: Boolean = false,
     /** 0.22.0 the folder on the person's computer ([root] is where keel sees it); null when keel does not know it */
     val host: String? = null,
+    /** #246 where keel keeps this project's files: legacy (its own .keel/), store (keel's storage) or export */
+    val storage: String = ProjectService.LEGACY,
+    /** #246 store: the project's folder in keel's storage ($KEEL_DATA/projects/<id>); null otherwise */
+    val store: String? = null,
 )
 
 /**
@@ -84,9 +88,16 @@ class ProjectService(
     private val engine: EngineClient,
     /** The Inbox needs the project list, so it is looked up when a count is asked for. */
     private val inbox: ObjectProvider<InboxService>,
-    props: keel.api.common.KeelProperties,
+    private val props: keel.api.common.KeelProperties,
     private val kv: keel.api.common.KvStore,
 ) {
+    companion object {
+        const val LEGACY = "legacy"
+        const val STORE = "store"
+        const val EXPORT = "export"
+        val STORAGE_MODES = setOf(LEGACY, STORE, EXPORT)
+    }
+
     private val log = LoggerFactory.getLogger(javaClass)
 
     /** 0.18.57 how this keel sees the main project folder (tests set another one). */
@@ -285,7 +296,30 @@ class ProjectService(
         val running = jdbc.queryForObject("SELECT COUNT(*) FROM agent_calls WHERE project_id = ? AND status = 'running'", Int::class.java, row.id) ?: 0
         val flows = jdbc.queryForObject("SELECT COUNT(*) FROM threads WHERE project_id = ? AND status IN ('running','waiting')", Int::class.java, row.id) ?: 0
         val host = if (mount.known) mount.hostOf(row.root) else runCatching { kv.get<String>(hostKey(row.id)) }.getOrNull()
-        return Project(row.id, row.name, row.root, branch(root), flow, phase, acs, waiting, running, flows, configured(root), host)
+        val storage = storageOf(row.id)
+        return Project(row.id, row.name, row.root, branch(root), flow, phase, acs, waiting, running, flows, configured(root), host,
+            storage, storeOf(row.id, storage)?.toString())
+    }
+
+    /** #246 the project's storage mode as stored (a row that names none, or an unknown one, is legacy). */
+    fun storageOf(pid: String): String =
+        jdbc.query("SELECT storage FROM projects WHERE id = ?", { rs, _ -> rs.getString(1) }, pid).firstOrNull()
+            ?.trim()?.takeIf { it in STORAGE_MODES } ?: LEGACY
+
+    /** #246 store: $KEEL_DATA/projects/<id> (not created here); null for legacy and export. */
+    fun storeOf(pid: String, storage: String = storageOf(pid)): Path? =
+        if (storage == STORE) props.dataDir.resolve("projects").resolve(pid) else null
+
+    /**
+     * #246 sets a project's storage mode (only the migration and the export switch do: it is never guessed) and tells
+     * the engine, which drops its cached answer (POST /projects/storage-changed; its cache lives 30 s if this is lost).
+     */
+    fun setStorage(pid: String, storage: String) {
+        require(pid)
+        if (storage !in STORAGE_MODES) throw BadRequest("No storage mode called \"$storage\"", "Use one of ${STORAGE_MODES.joinToString()}.")
+        jdbc.update("UPDATE projects SET storage = ? WHERE id = ?", storage, pid)
+        runCatching { engine.post("/projects/storage-changed", mapOf("id" to pid)) }
+            .onFailure { log.info("engine not told about the storage of {}: {}", pid, it.message) }
     }
 
     /** keel 0.18.55 the same test as the engine's (rules/__init__.py `configured`): the project has a .keel/config.yml. */

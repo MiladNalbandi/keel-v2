@@ -29,6 +29,7 @@ from pathlib import Path
 
 import yaml
 
+from .. import layout
 from ..marketplace.kinds import PACK_NAME, stack_review
 from ..tools import git
 from . import stacks, tools
@@ -74,8 +75,8 @@ class StackError(Exception):
         self.status, self.error, self.hint, self.errors = status, error, hint, errors or []
 
 
-def _dir(root: str) -> Path:
-    return Path(root) / ".keel" / "stacks"
+def _dir(root: str, write: bool = False) -> Path:
+    return layout.keel_file(root, ".keel/stacks", write)
 
 
 def _rel(root: str, f: str | Path) -> str:
@@ -98,7 +99,7 @@ def installed(root: str) -> dict[str, dict]:
 
 
 def _write_installed(root: str, doc: dict) -> None:
-    f = _dir(root) / INSTALLED
+    f = _dir(root, write=True) / INSTALLED
     if not doc:
         f.unlink(missing_ok=True)
         return
@@ -725,7 +726,7 @@ def save(root: str, text: str, replace: bool = False, source: str = "project", m
     if source == "marketplace" and market:
         _market_setup_allowed(text, market)
     mine = next((d for d in stacks.project_defs(root) if d["name"] == name), None)
-    target = Path(mine["_file"]) if mine else _dir(root) / f"{name}.yml"
+    target = Path(mine["_file"]) if mine else _dir(root, write=True) / f"{name}.yml"
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".keel-tmp")
     tmp.write_text(text if text.endswith("\n") else text + "\n")
@@ -782,7 +783,7 @@ def remove(root: str, name: str) -> dict:
             raise StackError(409, f"The keel pack {name} is not installed in this project: there is nothing to remove.")
         raise StackError(404, f"There is no stack {name} in this project.")
     f = Path(mine["_file"])
-    base = _dir(root)
+    base = _dir(root, write=True)
     gone = f.parent if f.name == "stack.yml" and f.parent.parent == base else f
     if gone.is_dir():
         shutil.rmtree(gone)
@@ -805,7 +806,7 @@ def set_off(root: str, name: str, off: bool) -> dict:
         raise StackError(400, f"{name!r} is not a stack name.")
     if off and not any(d["name"] == name for d in stacks.defs(root)):
         raise StackError(404, f"There is no stack {name} for this project.")
-    f = Path(root) / ".keel" / "config.yml"
+    f = layout.keel_file(root, ".keel/config.yml", write=True)
     if not f.is_file():
         raise StackError(409, "This project has no .keel/config.yml yet.",
                          "Run keel init first (the Flow page). Until then keel only uses the stacks it detects.")

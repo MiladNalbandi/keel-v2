@@ -18,7 +18,7 @@ import logging
 import os
 from pathlib import Path
 
-from .. import extensions
+from .. import extensions, layout
 from ..events import EventBus
 from . import db, knowledge
 
@@ -52,7 +52,7 @@ def detect_stack(root: str) -> list[str]:
 def knowledge_sections(root: str) -> dict:
     present = knowledge.built(root)
     return {"present": present, "missing": [s for s in knowledge.SECTIONS if s not in present],
-            "configured": (Path(root) / ".keel" / "config.yml").is_file()}
+            "configured": layout.keel_file(root, ".keel/config.yml").is_file()}
 
 
 # ------------------------------------------------------------------ status rows

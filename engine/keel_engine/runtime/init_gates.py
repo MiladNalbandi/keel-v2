@@ -71,7 +71,7 @@ def _doc_files(root: str) -> list[Path]:
 
     r = Path(root)
     out = [r / f for f in DOC_FILES if (r / f).is_file()]
-    for d in dict.fromkeys([r / "docs", r / layout.resolve(root).knowledge]):
+    for d in dict.fromkeys([r / "docs", layout.project_file(root, layout.resolve(root).knowledge)]):
         if d.is_dir():
             out += [f for f in sorted(d.glob("*.md")) if f not in out]
     return out[:60]
@@ -585,7 +585,7 @@ def plan(root: str, init: dict) -> str:
     from .. import layout
     from . import ladder
 
-    cfg_exists = (Path(root) / ".keel" / "config.yml").is_file()
+    cfg_exists = layout.keel_file(root, ".keel/config.yml").is_file()
     cmds, cmd_dir = _plan_commands(root, cfg_exists)
     # 0.18.57 the answers change the commands: the compose service the tools run in, the services' start command
     if cfg_exists:

@@ -38,7 +38,7 @@ export type InboxItem = {
   task?: InboxTask | null;
   /** v0.6.x: a command that waits for the person's OK (kind permission: KeelBot's, or keel2 mcp's acting tool);
    *  answered with inboxApi.decide. */
-  permission?: { id: string; session: string; command: string; path?: string | null } | null;
+  permission?: { id: string; session: string; command: string; path?: string | null; clients?: string[] } | null;
   /** v0.16.0 what the api's own question carries for its card (kind plugin-install: marketplaceApi's InstallRequest);
    *  answered with inboxApi.decide (approve | deny). */
   payload?: Record<string, unknown> | null;
@@ -99,3 +99,10 @@ export const inboxApi = {
   /** The person's answer to an approval; a command's: once | always (that command, for the rest of the chat) | deny. */
   decide: (id: string, decision: string, why = "") => post<Approval>(`/approvals/${e(id)}/decide`, { decision, why }),
 };
+
+/** #226 the MCP clients that asked one card, in words: "Claude Code", "Claude Code and opencode". */
+export function mcpClients(clients?: string[] | null): string {
+  const names = [...new Set((clients ?? []).filter(Boolean))];
+  if (!names.length) return "An MCP client";
+  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}

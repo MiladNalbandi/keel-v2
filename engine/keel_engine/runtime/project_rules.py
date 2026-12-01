@@ -160,7 +160,7 @@ def page(found: dict) -> str:
 def record(root: str | Path) -> dict | None:
     """What the last discovery recorded (.keel/project-rules.json), None before one ran."""
     try:
-        data = json.loads((Path(root) / RECORD).read_text())
+        data = json.loads(layout.keel_file(root, RECORD).read_text())
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
@@ -176,11 +176,11 @@ def project_rules_action(a):
 
     root = Path(a.root)
     found = discover(root)
-    rec = root / RECORD
+    rec = layout.keel_file(root, RECORD, write=True)
     rec.parent.mkdir(parents=True, exist_ok=True)
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     rec.write_text(json.dumps({"version": 1, "found_at": now, **found}, indent=2) + "\n")
-    target = root / page_path(root)
+    target = layout.project_file(root, page_path(root), write=True)
     if found["docs"] or found["skills"]:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(page(found))
@@ -206,7 +206,7 @@ def prompt_line(root: str | Path) -> str:
     if not docs:
         return ""
     where = page_path(root)
-    ptr = f" (pointers: {where})" if (Path(root) / where).is_file() else ""
+    ptr = f" (pointers: {where})" if layout.project_file(root, where).is_file() else ""
     more = f" and {len(docs) - 8} more" if len(docs) > 8 else ""
     return f"This project's own rules for coding agents: {', '.join(docs[:8])}{more}{ptr}. Follow them where keel's rules allow."
 

@@ -78,7 +78,14 @@ data class InboxItem(
     val connection: String? = null,
 )
 
-data class InboxPermission(val id: String, val session: String, val command: String, val path: String?)
+data class InboxPermission(
+    val id: String,
+    val session: String,
+    val command: String,
+    val path: String?,
+    /** #226 keel2 mcp's card: the MCP client(s) that asked (its clientInfo name), so the card names who wants it. */
+    val clients: List<String> = emptyList(),
+)
 
 data class InboxTask(
     val id: String,

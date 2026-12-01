@@ -35,6 +35,7 @@ from typing import Any
 
 import yaml
 
+from .. import layout
 from . import PHASES, Verdict, match_glob
 
 KINDS = ("bash", "edit", "read", "mcp")
@@ -56,8 +57,8 @@ def valid_spec(spec: str) -> bool:
     return all(SPEC.match(p.strip()) for p in str(spec).split(",") if p.strip())
 
 
-def folder(root: str | Path) -> Path:
-    return Path(root) / FOLDER
+def folder(root: str | Path, write: bool = False) -> Path:
+    return layout.keel_file(root, FOLDER.as_posix(), write)
 
 
 def parse_pack(text: str) -> tuple[dict | None, list[str]]:
@@ -210,7 +211,7 @@ def index(root: str | Path) -> dict[str, dict]:
 
 
 def write_index(root: str | Path, data: dict) -> None:
-    d = folder(root)
+    d = folder(root, write=True)
     d.mkdir(parents=True, exist_ok=True)
     tmp = d / (INDEX + ".tmp")
     tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")

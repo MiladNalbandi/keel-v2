@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from .. import hook, rules
+from .. import hook, layout, rules
 from ..tools import git, testcmd
 
 NAMES = ["Toolchain", "Dependencies resolve", "Frontend dependencies", "Both apps compile", "Frontend typecheck",
@@ -42,7 +42,7 @@ SELF_TEST = "keel guard self-test (an edit the phase forbids must be refused)"
 
 def _custom(root: str) -> dict:
     """Commands from the project's own .keel/config.yml (not keel's defaults)."""
-    if not (Path(root) / ".keel" / "config.yml").is_file():
+    if not layout.keel_file(root, ".keel/config.yml").is_file():
         return {}
     return rules.load_config(root).get("commands") or {}
 
@@ -142,15 +142,15 @@ def plan(root: str, commands: dict | None = None) -> list[dict]:
 
 def previous(root: str) -> list[dict]:
     try:
-        return json.loads((Path(root) / ".keel" / FILE).read_text()).get("rungs") or []
+        return json.loads(layout.keel_file(root, ".keel/" + FILE).read_text()).get("rungs") or []
     except (OSError, json.JSONDecodeError, AttributeError):
         return []
 
 
 def save(root: str, rungs: list[dict]):
-    d = Path(root) / ".keel"
-    d.mkdir(parents=True, exist_ok=True)
-    (d / FILE).write_text(json.dumps({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "rungs": rungs}, indent=2) + "\n")
+    f = layout.keel_file(root, ".keel/" + FILE, write=True)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "rungs": rungs}, indent=2) + "\n")
 
 
 def run(root: str, simulate: bool, runner: Callable[[str, str], tuple[int, str]], reuse: bool = False,

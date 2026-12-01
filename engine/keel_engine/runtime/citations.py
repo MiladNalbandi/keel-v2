@@ -54,11 +54,19 @@ def lines(p: Path) -> int | None:
     return text.count("\n") + (1 if text and not text.endswith("\n") else 0)
 
 
+def _file(root: str, rel: str) -> Path:
+    """A cited file on disk: keel's own .keel/… files through the resolver (a store project keeps them in keel's
+    storage, issue #246), any other path in the project."""
+    from .. import layout
+
+    return layout.project_file_or_none(root, rel) or Path(root) / rel
+
+
 def resolve(root: str, rel: str, files: list[str] | None) -> tuple[str | None, str | None]:
     """(the file a citation names, the problem). A path that exists is itself. A shorthand (`.../a/B.java`, `B.java`)
     is the one tracked file that ends with it: agents shorten long paths, and one match names the file as well as the
     full path does. None of them, or two, is a problem the librarian can fix."""
-    if (Path(root) / rel).is_file():
+    if _file(root, rel).is_file():
         return rel, None
     tail = re.sub(r"^(\.\.\./|…/)+", "", rel).lstrip("/")
     if files is None or not tail:
@@ -109,13 +117,13 @@ def check(root: str, text: str, files: list[str] | None = None) -> dict:
         rel = _inside(root, c["rel"])
         if rel is None or c["line"] < 1 or (rel, c["line"], c["end"]) in seen:
             continue
-        if not (Path(root) / rel).is_file() and rel.rsplit(".", 1)[-1].lower() not in exts:
+        if not _file(root, rel).is_file() and rel.rsplit(".", 1)[-1].lower() not in exts:
             continue        # not a project path: no file of the project has that extension
         seen.add((rel, c["line"], c["end"]))
         checked += 1
         cite = shown(c)
         path, why = resolve(root, rel, files)
-        n = lines(Path(root) / path) if path else None
+        n = lines(_file(root, path)) if path else None
         if n is None:
             level = "note" if why and why.startswith("matches") else "fix"
             text_ = f"{cite} {why}" if level == "note" else f"{cite} does not exist: no such file"

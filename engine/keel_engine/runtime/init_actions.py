@@ -27,7 +27,7 @@ from pathlib import Path
 
 import yaml
 
-from .. import rules
+from .. import layout, rules
 from . import arch, init_gates, md
 from .actions import ActionInput, ActionResult, ladder
 
@@ -39,13 +39,13 @@ def _marker(a: ActionInput, name: str, value: str, step: str) -> dict:
     return mk
 
 
-def _config_file(root: str) -> Path:
-    return Path(root) / ".keel" / "config.yml"
+def _config_file(root: str, write: bool = False) -> Path:
+    return layout.keel_file(root, ".keel/config.yml", write)
 
 
 def _edit_config(root: str, change) -> dict:
     """Read .keel/config.yml, apply change(dict), write it back (the header comment is kept)."""
-    f = _config_file(root)
+    f = _config_file(root, write=True)
     text = f.read_text() if f.is_file() else ""
     head = "".join(line + "\n" for line in text.splitlines() if line.startswith("#")) if text else "# Written by keel v2 init. Edit freely.\n"
     cfg = (yaml.safe_load(text) or {}) if text else {"version": 4}
@@ -107,7 +107,7 @@ def arch_from_knowledge(root: str) -> str | None:
     if not _config_file(root).is_file() or (have.get("style") or "unknown") != "unknown" \
             or have.get("source") not in (None, "detected", "surveyed"):
         return None
-    f = Path(root) / knowledge.knowledge_dir(root) / "architecture.md"
+    f = layout.project_file(root, Path(knowledge.knowledge_dir(root)) / "architecture.md")
     m = _KNOWLEDGE_STYLE.search(f.read_text(errors="replace")) if f.is_file() else None
     if not m or m.group(1).lower() not in arch.STYLES:
         return None

@@ -34,7 +34,7 @@ from pathlib import Path
 
 import yaml
 
-from .. import addons, config
+from .. import addons, config, layout
 
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 ARGS = re.compile(r"\{\{\s*args\s*\}\}")
@@ -67,7 +67,7 @@ def plugin_files() -> list[Path]:
 def _found(root: str | None) -> list[dict]:
     """keel's plugins, then the loaded plugins' (text only), then the project's, each read with its problems."""
     found = [_one("keel", f) for f in keel_files()] + [_one("plugin", f) for f in plugin_files()]
-    d = Path(root) / ".keel" / "plugins" if root else None
+    d = layout.keel_file(root, ".keel/plugins") if root else None
     if d and d.is_dir():
         found += [_one("project", f) for f in sorted(d.glob("*/plugin.yml"))]
     return found
@@ -168,7 +168,7 @@ def context_files(root: str | None, enabled: list[str] | None = None) -> list[st
     out: list[str] = []
     for p in load(root, enabled):
         for rel in p["context"]:
-            if root and (Path(root) / rel).is_file() and rel not in out:
+            if root and layout.project_file(root, Path(rel).as_posix()).is_file() and rel not in out:
                 out.append(rel)
     return out
 

@@ -48,6 +48,12 @@ class CiService(
 
     fun runs(pid: String, branch: String?): JsonNode = call(pid, "runs", mapOf("branch" to (branch ?: ""), "limit" to 25), long = true)
     fun run(pid: String, id: Long): JsonNode = call(pid, "run", mapOf("run" to id), long = true)
+    /** #222 is a GitHub token set (true or false, nothing else): what keel_ci_rerun checks before it asks anyone. */
+    fun github(pid: String): Map<String, Boolean> {
+        plugins.require(pid, "ci")
+        return mapOf("set" to (plugins.githubToken() != null))
+    }
+
     fun rerun(pid: String, id: Long): JsonNode = call(pid, "rerun", mapOf("run" to id), long = true)
 
     /** The ci-fix flow on the failed run's branch: in the project folder, which must be free and on that branch. */
