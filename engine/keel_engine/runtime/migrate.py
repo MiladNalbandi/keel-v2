@@ -25,6 +25,7 @@ import json
 from pathlib import Path
 
 from .. import layout
+from . import v1_state
 from .state import normalize_unlocks
 
 MIGRATIONS = [
@@ -140,7 +141,7 @@ def legacy_unlocks(root: str, thread_id: str) -> list[dict]:
     thread at all (keel v1 wrote it), and its flow is still active: a finished flow's unlocks are not handed on.
     """
     try:
-        data = json.loads(layout.keel_file(root, ".keel/state.json").read_text())
+        data = json.loads(layout.keel_file(root, v1_state.FILE).read_text())
     except (OSError, ValueError):
         return []
     if not isinstance(data, dict) or not data.get("flow"):
