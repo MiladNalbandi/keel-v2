@@ -23,6 +23,7 @@
   "desktopName": "keel.desktop",
   "overrides": {
     "minimatch": "^11.0.10",
-    "cross-spawn": "^7.0.6"
+    "cross-spawn": "^7.0.6",
+    "tar": "^8.0.0"
   }
 }

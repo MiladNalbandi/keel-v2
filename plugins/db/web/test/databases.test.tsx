@@ -220,7 +220,7 @@ describe("the editor", () => {
   it("adds a connection for this project or for all projects", async () => {
     const user = userEvent.setup();
     const side = await openPage();
-    await user.click(within(side).getByRole("button", { name: "+ Add" }));
+    await user.click(await within(side).findByRole("button", { name: "+ Add" }));
     let form = await screen.findByRole("form", {
       name: "New database connection",
     });
@@ -257,7 +257,7 @@ describe("the editor", () => {
     );
     expect(sent[0].body).not.toHaveProperty("projects");
 
-    await user.click(within(side).getByRole("button", { name: "+ Add" }));
+    await user.click(await within(side).findByRole("button", { name: "+ Add" }));
     form = await screen.findByRole("form", { name: "New database connection" });
     await user.type(within(form).getByLabelText("Name"), "shared");
     // keel 0.18.55: with a project chosen, a new connection is that project's own unless the person picks All projects
@@ -290,7 +290,7 @@ describe("the editor", () => {
   it("tests the connection, shows the result and then offers the server's databases", async () => {
     const user = userEvent.setup();
     const side = await openPage();
-    await user.click(within(side).getByRole("button", { name: /^LOC 8\.4/ }));
+    await user.click(await within(side).findByRole("button", { name: /^LOC 8\.4/ }));
     const form = await screen.findByRole("form", { name: "Edit LOC 8.4" });
     expect(within(form).getByLabelText("Password")).toHaveValue("");
     await user.click(
