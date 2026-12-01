@@ -430,6 +430,12 @@
     "@vscode/vsce": "^3.6.2",
     "esbuild": "^0.25.10",
     "typescript": "^5.9.3",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "minimatch": "^11.0.10",
+    "glob": "^14.0.6",
+    "@azure/msal-node": "^7.2.3",
+    "cross-spawn": "^7.0.6"
   }
 }

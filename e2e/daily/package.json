@@ -8,6 +8,6 @@
     "report": "playwright show-report ${KEEL_E2E_OUT:-report}/html"
   },
   "devDependencies": {
-    "@playwright/test": "1.49.1"
+    "@playwright/test": "^1.65.1"
   }
 }
