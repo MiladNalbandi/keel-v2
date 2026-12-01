@@ -464,7 +464,9 @@ def _rel(path: str, root: str | None = None) -> str:
         try:
             p = str(Path(p).resolve().relative_to(Path(root).resolve()))
         except ValueError:
-            pass
+            from .. import layout
+
+            p = layout.logical_of(p) or p       # a file in a store project's storage is the .keel/… file it stands for
     return re.sub(r"^\./", "", p.replace("\\", "/"))
 
 
@@ -1114,7 +1116,25 @@ def docker_escape(cmd: str, root: str | None = None, depth: int = 0) -> str:
 # a redirect (`>f`, `> f`, `>>f`, `2>f`; `2>&1` has no file) or sed -i / tee / perl -pi with its target
 # 0.18.65 keel's rule files in a shell command (.keel/config.yml, .keel/rules/): an agent session with no flow changed
 # base_branch with sed (the Edit tool was refused; a shell write was checked only in a flow, and only `sed -i x file`)
-RULE_PATH = re.compile(r"\.keel/(?:config\.ya?ml\b|rules\b)")
+_KEEL_RULE_PATH = re.compile(r"\.keel/(?:config\.ya?ml\b|rules\b)")
+
+
+class _RulePath:
+    """keel's rule files named in a shell command: .keel/config.yml and .keel/rules/, and (issue #246) the same files in
+    a store project's private part, <KEEL_DATA>/projects/<id>/private/ (found by their real path)."""
+
+    def search(self, text: str):
+        hit = _KEEL_RULE_PATH.search(text)
+        if hit:
+            return hit
+        data = os.environ.get("KEEL_DATA", "").strip()
+        if not data:
+            return None
+        base = re.escape(os.path.realpath(data).rstrip("/"))
+        return re.search(base + r"/projects/[^/\s]+/private/(?:config\.ya?ml\b|rules\b)", text)
+
+
+RULE_PATH = _RulePath()
 _IN_KEEL_DIR = re.compile(r"\bcd\s+[\"']?\S*\.keel[\"']?(?:\s|;|&|$)")
 _RULE_FILE_NAME = re.compile(r"\bconfig\.ya?ml\b|\brules/")
 _READS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "ag", "wc", "ls", "stat", "file", "diff",

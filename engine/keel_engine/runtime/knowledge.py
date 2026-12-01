@@ -74,8 +74,9 @@ def on_disk(root: str, rel: str) -> Path | None:
     """A cited file: in the folder, else (one of keel's worktrees) in the project folder, where the files git ignores
     are (a generated file, keel's own notes); None when neither has it."""
     for base in (root, project_folder(root)):
-        if base and (Path(base) / rel).is_file():
-            return Path(base) / rel
+        f = (layout.project_file_or_none(base, rel) or Path(base) / rel) if base else None
+        if f is not None and f.is_file():
+            return f
     return None
 
 

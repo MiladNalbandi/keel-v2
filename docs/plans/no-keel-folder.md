@@ -3,12 +3,14 @@
 Status: approved by goldfish review round 3 (Dash: STU-115, STU-116, STU-117); Milad said go (2026-11-29).
 Files in keel's data folder (not database rows) and the four phases are kept as written.
 
-Progress: phase 1 released in 0.43.0 (PR #286: engine `projects.py`, `tools/worktrees.py` base / project_of,
-`layout.keel_file`, engine hook `POST /projects/storage-changed`; api migration V30 `projects.storage`). Phase 2 (engine
-callers through `layout.keel_file` / `layout.project_file`) in its PR; left for phase 3: worktree seeding
-(`tools/worktrees.py`), the rule guard's regexes, `.keel/worktrees` callers, the agents' prompts, the readers of
-cited or agent-named paths (`runtime/knowledge.py` on_disk / Tree.disk, `runtime/citations.py`, `harness/tools.py`,
-`harness/context.py`, `models/fake.py`), and `projects.StoreUnavailable` answered as an EngineError (409) by the routes.
+Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engine callers through
+`layout.keel_file` / `layout.project_file`). Phase 3 comes in several PRs:
+- 3a (engine): the rule guard sees a store's `private/` config and rules as `.keel/`'s (`layout.logical_of`), cited
+  `.keel/…` files are found in the store (citations, knowledge `on_disk`, fake model), and a write keel cannot place
+  answers 409 with a hint (`projects.StoreUnavailable`).
+- Still open: api callers, sandbox backends, worktree seeding and the host worktrees folder + `keel2` mount,
+  `.keel/worktrees` callers, code graph, VS Code / JetBrains readers, agents' prompts and the harness Read/Write/Edit
+  tools (`harness/tools.py`, `harness/context.py`), knowledge `Tree.disk`.
 When the build starts, the tasks below are tracked as an OpenSpec change `no-keel-folder`.
 
 ## Context

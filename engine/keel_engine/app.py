@@ -15,7 +15,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import addons, approvals, config, diagrams, extensions, models
+from . import addons, approvals, config, diagrams, extensions, models, projects
 from .demo import create_demo, workspace_missing
 from .events import EventBus, bus as default_bus
 from .marketplace import MarketError
@@ -487,6 +487,11 @@ def create_app(bus: EventBus | None = None, *, resume_running: bool = True) -> F
     @app.exception_handler(EngineError)
     async def engine_error(_req, exc: EngineError):
         return _err(exc.status, exc.error, exc.hint)
+
+    @app.exception_handler(projects.StoreUnavailable)
+    async def store_unavailable(_req, exc: projects.StoreUnavailable):
+        # issue #246: keel cannot tell where a store project's files go (its api is down, or the folder is no project)
+        return _err(409, str(exc), exc.hint)
 
     @app.exception_handler(MarketError)
     async def market_error(_req, exc: MarketError):

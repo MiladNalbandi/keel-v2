@@ -1,0 +1,71 @@
+"""Issue #246 phase 3a: a store project's config and rules are guarded like .keel/'s, cited keel files are found in
+the store, and a write keel cannot place answers 409 with a hint."""
+
+from __future__ import annotations
+
+import pytest
+
+from keel_engine import layout, projects, rules
+from keel_engine.runtime import citations
+
+
+@pytest.fixture(autouse=True)
+def fresh_cache(monkeypatch, tmp_path):
+    monkeypatch.setenv("KEEL_WORKTREES", str(tmp_path / "wt-home"))
+    projects.forget()
+    projects._rows.clear()
+    projects._failed = 0.0
+    yield
+    projects.forget()
+    projects._rows.clear()
+    projects._failed = 0.0
+
+
+def store_project(tmp_path, pid="shop"):
+    root = tmp_path / pid
+    root.mkdir(exist_ok=True)
+    projects.load([{"id": pid, "root": str(root), "storage": "store"}])
+    return root, projects.store_dir(pid)
+
+
+def test_logical_of_maps_store_files_back_to_keel_paths(tmp_path):
+    _, store = store_project(tmp_path)
+    assert layout.logical_of(store / "private" / "config.yml") == ".keel/config.yml"
+    assert layout.logical_of(store / "private" / "rules" / "a.yaml") == ".keel/rules/a.yaml"
+    assert layout.logical_of(store / "docs" / "specs" / "a.md") == ".keel/specs/a.md"
+    assert layout.logical_of(store / "other.md") is None
+    assert layout.logical_of(tmp_path / "shop" / "src" / "a.py") is None
+
+
+def test_the_guard_treats_a_stores_config_and_rules_as_keels_rules(tmp_path):
+    root, store = store_project(tmp_path)
+    cfg = rules.make_config({})
+    cfg["root"] = str(root)
+    assert rules.classify(cfg, str(store / "private" / "config.yml")) == "keel-rules"
+    assert rules.classify(cfg, str(store / "private" / "rules" / "x.yaml")) == "keel-rules"
+    assert rules.classify(cfg, str(store / "docs" / "specs" / "a.md")) != "keel-rules"
+
+
+def test_a_shell_write_to_a_stores_config_is_caught(tmp_path):
+    _, store = store_project(tmp_path)
+    assert rules.rule_file_write(f"echo 'x: 1' >> {store}/private/config.yml")
+    assert rules.rule_file_write(f"sed -i s/a/b/ {store}/private/rules/x.yaml")
+    assert rules.rule_file_write(f"cat {store}/private/config.yml") is None
+    assert rules.rule_file_write(f"echo x > {store}/docs/specs/a.md") is None
+
+
+def test_a_citation_of_a_keel_file_is_found_in_the_store(tmp_path):
+    root, store = store_project(tmp_path)
+    (store / "docs" / "knowledge").mkdir(parents=True)
+    (store / "docs" / "knowledge" / "stack.md").write_text("# stack\n")
+    assert citations.resolve(str(root), ".keel/knowledge/stack.md", []) == (".keel/knowledge/stack.md", None)
+
+
+def test_a_write_keel_cannot_place_answers_409_with_a_hint(tmp_path, monkeypatch, client):
+    monkeypatch.setenv("KEEL_STORAGE_DEFAULT", "store")
+    root = tmp_path / "loose"
+    root.mkdir()
+    r = client.put("/review-config", json={"root": str(root), "patch": {"depth": "full"}})
+    assert r.status_code == 409, r.text
+    assert "keel" in r.json()["error"] and r.json().get("hint")
+    assert not (root / ".keel").exists()
