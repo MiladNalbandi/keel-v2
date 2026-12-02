@@ -90,4 +90,14 @@ class ProjectStorageApiTest : ApiTest() {
         assertThat(service.storeOfRoot(innerRoot.resolve("src"))).isNull()          // the nearest project wins, as in the engine
         assertThat(service.storeOfRoot(root.resolve("src"))).isEqualTo(service.storeOf(outer))
     }
+
+    @Test
+    fun `a store project's flow worktrees are in keel's own folder, a legacy project's in its own`() {
+        val (pid, root) = newProject("storage-worktrees")
+        assertThat(service.worktreesBase(pid, root)).isEqualTo(root.resolve(".keel/worktrees"))
+        service.setStorage(pid, "store")
+        val base = service.worktreesBase(pid, root)
+        assertThat(base).isEqualTo(service.worktreesHome().resolve(pid))
+        assertThat(base.startsWith(root)).isFalse()
+    }
 }

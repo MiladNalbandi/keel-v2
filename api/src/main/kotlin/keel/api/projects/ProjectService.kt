@@ -330,6 +330,19 @@ class ProjectService(
         jdbc.query("SELECT storage FROM projects WHERE id = ?", { rs, _ -> rs.getString(1) }, pid).firstOrNull()
             ?.trim()?.takeIf { it in STORAGE_MODES } ?: LEGACY
 
+    /**
+     * #246 where keel puts the flow worktrees of project [pid] (engine tools/worktrees.py base): <root>/.keel/worktrees
+     * for legacy and export, keel's own folder for a store project (KEEL_WORKTREES, else `worktrees` next to the data
+     * folder; keel2 sets it to a path on the person's computer), <home>/<id>.
+     */
+    fun worktreesBase(pid: String, root: Path): Path =
+        if (storageOf(pid) == STORE) worktreesHome().resolve(pid) else root.resolve(".keel/worktrees")
+
+    /** #246 keel's worktrees folder for store projects (engine projects.worktrees_home). */
+    fun worktreesHome(): Path =
+        System.getenv("KEEL_WORKTREES")?.trim()?.takeIf { it.isNotEmpty() }?.let { Paths.get(it) }
+            ?: (runCatching { props.dataDir.toRealPath() }.getOrNull() ?: props.dataDir.toAbsolutePath().normalize()).parent.resolve("worktrees")
+
     /** #246 store: $KEEL_DATA/projects/<id> (not created here); null for legacy and export. */
     fun storeOf(pid: String, storage: String = storageOf(pid)): Path? =
         if (storage == STORE) props.dataDir.resolve("projects").resolve(pid) else null

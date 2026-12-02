@@ -344,7 +344,7 @@ def own_worktree(root: str, workflow_id: str, seed: dict, settings: dict | None,
 
     if workflow_id != "fix" or not (seed or {}).get("hunt"):
         return None
-    main = root.split(f"/{worktrees.DIR}/", 1)[0]          # the parent may itself work in a worktree
+    main = worktrees.project_of(root) or root            # the parent may itself work in a worktree (#246: also keel's own folder)
     if not git.is_repo(main):
         return None
     start = base_ref(main, rules.load_config(main))

@@ -111,8 +111,10 @@ def seed_keel_files(root: str, wt: Path) -> list[str]:
     brings back only what the flow changed. Symlinked files and keel's own worktrees are left out.
     0.18.64 layout repo too, for the files the checkout lacks: a branch whose .gitignore ignores .keel/ (a `memory.dir`
     of .keel/docs/knowledge) has none of them, and the knowledge check there said every section was missing."""
-    from .. import layout
+    from .. import layout, projects
 
+    if projects.mode_of(root) == "store":       # #246: every worktree reads the project's store, nothing to copy
+        return []
     lay = layout.resolve(root)
     r = Path(root)
     copied = []
@@ -155,8 +157,10 @@ def keep_keel_files(root: str, wt: Path) -> list[str]:
     """layout keel / external: specs, knowledge, ADRs and the runbook a flow wrote in its worktree are not in git, so
     they would go with the worktree. Copy each into the project folder, unless the file there is newer.
     0.18.64 layout repo: only the ones git ignores there (the branch's .gitignore); the rest belong to the branch."""
-    from .. import layout
+    from .. import layout, projects
 
+    if projects.mode_of(root) == "store":       # #246: the flow wrote them into the project's store already
+        return []
     lay = layout.resolve(root)
 
     def outside_git(rel: str) -> bool:
