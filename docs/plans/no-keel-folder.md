@@ -4,7 +4,7 @@ Status: approved by goldfish review round 3 (Dash: STU-115, STU-116, STU-117); M
 Files in keel's data folder (not database rows) and the four phases are kept as written.
 
 Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engine callers through
-`layout.keel_file` / `layout.project_file`), 3a in 0.45.0 (PR #293), 3b in 0.45.1 (PR #301). Phase 3 comes in several PRs:
+`layout.keel_file` / `layout.project_file`), 3a in 0.45.0 (PR #293), 3b in 0.45.1 (PR #301), 3c in 0.45.2 (PR #303). Phase 3 comes in several PRs:
 - 3a (engine): the rule guard sees a store's `private/` config and rules as `.keel/`'s (`layout.logical_of`), cited
   `.keel/…` files are found in the store (citations, knowledge `on_disk`, fake model), and a write keel cannot place
   answers 409 with a hint (`projects.StoreUnavailable`).
@@ -17,8 +17,12 @@ Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engi
   sandbox-exec). keel makes a store with its modes (`projects.ensure_store`: store 0710, docs 2770, private 0700), and
   `docker/keel-start lock_data` sets the same at start. Open: files keel writes into `docs/` while running are 0600
   (umask 077), so in the container the agents' user reads them only after the next start.
-- Still open: worktree seeding and the host worktrees folder + `keel2` mount, `.keel/worktrees` callers (engine and
-  `FlowService`), code graph, VS Code / JetBrains readers, agents' prompts and the harness Read/Write/Edit tools
+- 3d (worktrees): a store project's flow worktrees go to keel's own folder (`worktrees.base`, api
+  `ProjectService.worktreesBase` / `worktreesHome`), with no exclude line and no seeding or copying back of keel's files
+  (every worktree reads the store). `FlowService`, `bug.own_worktree` and `container.worktree_fit` (which accepts a
+  mount of the project's worktrees folder or of `KEEL_WORKTREES`) follow it.
+- Still open: the `keel2` mount of the worktrees folder (`KEEL_HOST_WORKTREES`, same path in the container) and
+  `KEEL_WORKTREES` for test commands, code graph, VS Code / JetBrains readers, agents' prompts and the harness Read/Write/Edit tools
   (`harness/tools.py`, `harness/context.py`), knowledge `Tree.disk`.
 When the build starts, the tasks below are tracked as an OpenSpec change `no-keel-folder`.
 

@@ -562,7 +562,7 @@ class FlowService(
             val json = row[5]
             val st = runCatching { mapper.readTree(json ?: "{}") }.getOrNull()
             val theirTicket = ticketOf(st?.path("data")?.path("ticket")?.asText(null), t.orEmpty(), null)
-            val dir = if (wt.isNullOrBlank()) root else root.resolve(".keel/worktrees").resolve(wt)
+            val dir = if (wt.isNullOrBlank()) root else projects.worktreesBase(pid, root).resolve(wt)
             // 0.22.0 only the files the other flow really changed: a path in its title is prose, like one in a request
             val (on, why) = when {
                 ticket != null && ticket == theirTicket -> "ticket" to "the same ticket $ticket"
@@ -967,7 +967,7 @@ class FlowService(
         val (pid, wt) = jdbc.query("SELECT project_id, worktree FROM threads WHERE id = ?", { rs, _ -> rs.getString(1) to rs.getString(2) }, tid)
             .firstOrNull() ?: return null
         val root = runCatching { projects.root(pid) }.getOrNull() ?: return null
-        return (if (wt.isNullOrBlank()) root else root.resolve(".keel/worktrees").resolve(wt)).toString()
+        return (if (wt.isNullOrBlank()) root else projects.worktreesBase(pid, root).resolve(wt)).toString()
     }
 
     fun resume(tid: String, decision: String, why: String?, payload: Map<String, Any?>?, by: String? = null,
@@ -1239,7 +1239,7 @@ class FlowService(
                 rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10)) }, pid,
         )
         val flows = rows.mapNotNull { r ->
-            val dir = if (r.worktree.isNullOrBlank()) root else root.resolve(".keel/worktrees").resolve(r.worktree)
+            val dir = if (r.worktree.isNullOrBlank()) root else projects.worktreesBase(pid, root).resolve(r.worktree)
             val active = r.status in setOf("running", "waiting")
             val left = !active && !r.worktree.isNullOrBlank() && java.nio.file.Files.isDirectory(dir)
             if (!active && !left) return@mapNotNull null

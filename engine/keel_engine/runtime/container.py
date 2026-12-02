@@ -297,7 +297,7 @@ def service_mounts(root: str, service: str, named: list[str] | None = None) -> t
 
 
 def worktree_fit(root: str) -> dict:
-    """Can a flow in a worktree (.keel/worktrees/<name>) run this project's tests? {ok, reason, service, file}.
+    """Can a flow in a worktree (.keel/worktrees/<name>, or keel's own folder for a store project) run this project's tests? {ok, reason, service, file}.
 
     ok True: the tests do not run in a container, or the container mounts keel's worktrees folder itself. ok False: the
     test commands exec into a container whose mounts give it only the project folder (or keel cannot tell what it
@@ -308,8 +308,17 @@ def worktree_fit(root: str) -> dict:
     _key, _cmd, ex = execs[0]
     svc = ex["service"]
     mounts, file = service_mounts(root, svc, ex["files"]) if ex["compose"] else ([], None)
-    wt = os.path.realpath(str(Path(root) / ".keel" / "worktrees"))
-    if any(os.path.realpath(src) == wt or os.path.realpath(src).startswith(wt + os.sep) for src, _t in mounts):
+    from .. import projects
+    from ..tools import worktrees
+
+    # the project's worktrees folder (#246: keel's own folder for a store project), or keel's whole worktrees folder
+    # (a compose file mounts ${KEEL_WORKTREES}): a mount of it, or of a folder inside it, sees the worktree's code
+    allowed = [os.path.realpath(str(worktrees.base(root)))]
+    home = projects.worktrees_home()
+    if home is not None and projects.mode_of(root) == "store":
+        allowed.append(os.path.realpath(str(home)))
+    if any(os.path.realpath(src) == wt or os.path.realpath(src).startswith(wt + os.sep)
+           for src, _t in mounts for wt in allowed):
         return {"ok": True, "reason": "", "service": svc, "file": str(file.name) if file else None}
     return {"ok": False, "service": svc, "file": str(file.name) if file else None,
             "reason": f"tests run in the container `{svc}`, which sees only the project folder"}
