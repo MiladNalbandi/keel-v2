@@ -100,8 +100,31 @@ class Files(list):
                     out += [n if rel_d == "." else f"{rel_d}/{n}" for n in names]
                     if len(out) > WALK_MAX:
                         break
+            out += self._store_docs()
             self._disk = list(dict.fromkeys(out))
         return self._disk
+
+
+    def _store_docs(self) -> list[str]:
+        """#246 a store project keeps keel's own docs (specs, knowledge, …) in keel's storage, not in the folder walked
+        above: their names as keel cites them (.keel/<part>/…). Never the store's private part."""
+        from .. import projects
+
+        try:
+            hit = projects.of(self.root)
+        except Exception:  # noqa: BLE001 - no answer: the folders above only
+            return []
+        if hit is None or hit.mode != "store" or hit.store is None:
+            return []
+        docs = Path(hit.store) / "docs"
+        out: list[str] = []
+        for d, dirs, names in os.walk(docs):
+            dirs[:] = [x for x in dirs if x not in WALK_SKIP]
+            rel_d = os.path.relpath(d, docs)
+            out += [f".keel/{n}" if rel_d == "." else f".keel/{rel_d}/{n}" for n in names]
+            if len(out) > WALK_MAX:
+                break
+        return out
 
 
 def tracked_files(root: str) -> Files:

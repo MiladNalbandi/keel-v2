@@ -96,3 +96,17 @@ def test_a_docs_name_in_private_or_a_private_name_in_docs_is_no_keel_file(tmp_pa
     _, store = store_project(tmp_path)
     assert layout.logical_of(store / "docs" / "config.yml") is None
     assert layout.logical_of(store / "private" / "specs" / "a.md") is None
+
+
+def test_a_shorthand_citation_finds_a_store_projects_keel_doc(tmp_path):
+    from keel_engine.runtime import knowledge
+
+    root, st, _ = (*store_project(tmp_path), None)
+    (st / "docs" / "knowledge").mkdir(parents=True)
+    (st / "docs" / "knowledge" / "stack.md").write_text("# stack\nline\n")
+    (st / "private").mkdir(parents=True, exist_ok=True)
+    (st / "private" / "config.yml").write_text("x: 1\n")
+    files = knowledge.Files(str(root), [])
+    assert ".keel/knowledge/stack.md" in files.disk()
+    assert not any("config.yml" in f for f in files.disk())               # never the store's private part
+    assert knowledge.resolve(str(root), "stack.md", files)[0] == ".keel/knowledge/stack.md"

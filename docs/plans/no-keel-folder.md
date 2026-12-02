@@ -4,7 +4,7 @@ Status: approved by goldfish review round 3 (Dash: STU-115, STU-116, STU-117); M
 Files in keel's data folder (not database rows) and the four phases are kept as written.
 
 Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engine callers through
-`layout.keel_file` / `layout.project_file`), 3a in 0.45.0 (PR #293), 3b in 0.45.1 (PR #301), 3c in 0.45.2 (PR #303), 3d in 0.45.3 (PR #306), 3e in 0.45.4 (PR #308), 3f in 0.45.5 (PR #310), 3g in 0.45.6 (PR #312), 3h in 0.45.7 (PR #314). Phase 3 comes in several PRs:
+`layout.keel_file` / `layout.project_file`), 3a in 0.45.0 (PR #293), 3b in 0.45.1 (PR #301), 3c in 0.45.2 (PR #303), 3d in 0.45.3 (PR #306), 3e in 0.45.4 (PR #308), 3f in 0.45.5 (PR #310), 3g in 0.45.6 (PR #312), 3h in 0.45.7 (PR #314), 3i in 0.45.8 (PR #316). Phase 3 comes in several PRs:
 - 3a (engine): the rule guard sees a store's `private/` config and rules as `.keel/`'s (`layout.logical_of`), cited
   `.keel/…` files are found in the store (citations, knowledge `on_disk`, fake model), and a write keel cannot place
   answers 409 with a hint (`projects.StoreUnavailable`).
@@ -48,8 +48,9 @@ Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engi
   it); a project that is a sub-folder of a git repo gets the whole repo in `_graph`; `codegraph_view.db_file` falls
   back to `<root>/.codegraph`; one real CodeGraph run (a checkout whose `.git` is a file, a large repo) before the
   phase 4 flip, with "graph off in store mode" as the fallback.
-- Still open in phase 3: knowledge `Tree.disk` (shorthand citations of keel's own files in a store project). Then
-  phase 4: the default flip, the migration, export, docs and the e2e journeys.
+- 3j (citations): a shorthand citation (`stack.md:3`) of a store project also finds keel's own docs in the store
+  (`knowledge.Files.disk` lists `<store>/docs` as `.keel/…`), never its private part. Phase 3 is complete with this.
+- Next: phase 4: the default flip, the migration, export, docs and the e2e journeys.
 When the build starts, the tasks below are tracked as an OpenSpec change `no-keel-folder`.
 
 ## Context
