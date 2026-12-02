@@ -9,7 +9,7 @@ from pathlib import Path
 from ..tools import testcmd
 from functools import lru_cache
 
-from .. import addons, agent_names, config, extensions, rules
+from .. import addons, agent_names, config, extensions, layout, rules
 from . import agent_knowledge, spec_check, stacks, test_scope
 
 # Roles for agents that have no file in content/agents.
@@ -138,7 +138,7 @@ def task_prompt(*, agent: str, phase: str, step_name: str, title: str, root: str
                                        str((item or {}).get("title") or "")) if x)
         lines += extensions.prompt_context(extensions.Agent(agent, knowledge), root, pid, query)
     elif kdir and not section:
-        lines.append(f"keel's memory of this project is in {kdir}/ (start with index.md if it exists, then only the "
+        lines.append(f"keel's memory of this project is in {layout.agent_path(root, kdir)}/ (start with index.md if it exists, then only the "
                      "section you need). Read it before exploring the code and trust its file:line citations.")
     if not section:
         # 0.18.57 the repo's own rules for coding agents (AGENTS.md, CLAUDE.md, ...), found at init / knowledge refresh
@@ -151,7 +151,7 @@ def task_prompt(*, agent: str, phase: str, step_name: str, title: str, root: str
     if mine:
         lines.append("Unlocked for this phase by the user: " + ", ".join(mine))
     if section:
-        lines.append(f"Knowledge section: {section}. Rewrite {lay.knowledge}/{section}.md from the code, "
+        lines.append(f"Knowledge section: {section}. Rewrite {layout.agent_path(root, lay.knowledge)}/{section}.md from the code, "
                      "with a file:line citation behind every claim. Touch no other file.")
     if agent == "librarian":
         tpl = config.content_dir() / "templates" / "knowledge"
@@ -160,7 +160,7 @@ def task_prompt(*, agent: str, phase: str, step_name: str, title: str, root: str
         chosen = ((rules.load_config(root) or {}).get("init") or {}).get("knowledge_sections")
         if phase == "setup" and not section and isinstance(chosen, list):
             lines.append("Knowledge sections the user chose: " + (", ".join(chosen) if chosen else "none — write nothing")
-                         + f". Write only these, one file each under {lay.knowledge}/.")
+                         + f". Write only these, one file each under {layout.agent_path(root, lay.knowledge)}/.")
         if phase == "memory" and not section:
             lines.append("At the end of a flow: update only the knowledge sections this branch changes (see git diff "
                          "against the base branch), and only with facts from this branch. Keep each section short.")
@@ -183,10 +183,10 @@ def task_prompt(*, agent: str, phase: str, step_name: str, title: str, root: str
         # 0.18.64 criteria handed over (a clarify or change flow) still need the spec's number: without it the agent
         # picked 001 itself while 001-… and 002-… existed
         nnn = next_spec_number(root, lay.specs)
-        lines.append(f"Write the spec under {lay.specs}/ as {nnn}-<kebab-name>.md (its id {nnn}: the next free number "
+        lines.append(f"Write the spec under {layout.agent_path(root, lay.specs)}/ as {nnn}-<kebab-name>.md (its id {nnn}: the next free number "
                      "in the project's spec folders).")
     if spec_phase and not acs:
-        lines.append(f"Keep the reading short: the request, the README, {f'{kdir}/, ' if kdir else ''}and the files the "
+        lines.append(f"Keep the reading short: the request, the README, {f'{layout.agent_path(root, kdir)}/, ' if kdir else ''}and the files the "
                      "request names. Write the spec file early (before half of your turns are used), then improve it; "
                      "a spec that exists beats a perfect map of the code.")
         lines.append("Before the criteria: if something the code cannot answer would change them (what \"user\" means, where a "
@@ -203,7 +203,7 @@ def task_prompt(*, agent: str, phase: str, step_name: str, title: str, root: str
                      "reads the source code as text.")
         nnn = next_spec_number(root, lay.specs)
         where = (f"Keep the spec in {spec} (patch it, do not start another file) with numbered criteria" if draft
-                 else f"Write the spec under {lay.specs}/ as {nnn}-<kebab-name>.md (its id {nnn}: the next free number there) "
+                 else f"Write the spec under {layout.agent_path(root, lay.specs)}/ as {nnn}-<kebab-name>.md (its id {nnn}: the next free number there) "
                  f"with numbered criteria" if phase == "spec"
                  else "List the criteria in your answer (no spec file: a small change keeps them inline)")
         lines.append(f"{where}, one per line, in this form:\n"

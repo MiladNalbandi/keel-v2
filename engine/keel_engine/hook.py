@@ -98,6 +98,24 @@ def _locate(root: str, path: str) -> tuple[str, Path]:
         return str(full), full
 
 
+def _store_hint(root: str, rel: str) -> str | None:
+    """#246 a store project keeps keel's files in keel's storage: a write to <project>/.keel/… would make a .keel
+    folder in the project. Refused, with the real path to use instead."""
+    if rel != ".keel" and not rel.startswith(".keel/"):
+        return None
+    from . import layout, projects
+
+    try:
+        hit = projects.of(root)
+    except Exception:  # noqa: BLE001 - no answer: as before
+        return None
+    if hit is None or hit.mode != "store":
+        return None
+    real = layout.agent_path(root, rel) if rel != ".keel" else None
+    where = f"write {real} instead" if real and real != rel else "keel keeps them in its own storage"
+    return f"{rel}: this project keeps keel's files out of the project folder; {where}."
+
+
 SHELL_NAMES = {"shell", "exec_command", "local_shell", "unified_exec", "container.exec", "Shell", "run_shell_command"}
 PATCH_NAMES = {"apply_patch", "ApplyPatch", "patch"}
 
@@ -341,6 +359,9 @@ def decide(tool: str, ti: dict, ctx: dict) -> str | None:
         if readonly:
             return ro(run_mode.READONLY_EDIT)
         rel, full = _locate(root, path)
+        kept = _store_hint(root, rel)
+        if kept:
+            return kept
         if ctx.get("confine") and Path(rel).is_absolute():
             return f"{full} is outside {root}: this side session changes only its own copy of the project (its worktree)."
         v = rules.check_edit(phase, rel, cfg, exists=full.exists(), lane=lane, unlocks=unlocks)
