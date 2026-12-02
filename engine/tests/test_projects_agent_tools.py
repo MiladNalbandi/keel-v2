@@ -68,3 +68,40 @@ def test_a_legacy_project_is_as_before(tmp_path):
     root.mkdir()
     box = ToolBox(str(root), "spec")
     assert box._resolve(".keel/specs/a.md") == ((root / ".keel" / "specs" / "a.md").resolve(), ".keel/specs/a.md")
+
+
+@pytest.mark.parametrize("name", [".keel/specs/../specs/z.md", "foo/../.keel/specs/z.md", "./.keel/specs/z.md"])
+def test_any_spelling_of_a_keel_path_goes_to_the_store_never_into_the_project(tmp_path, name):
+    root, st, _ = store(tmp_path)
+    box = ToolBox(str(root), "spec")
+    out = box.write_file(name, "# Z\n")
+    assert "REFUSED" not in out and (st / "docs" / "specs" / "z.md").read_text() == "# Z\n"
+    assert not (root / ".keel").exists()
+
+
+def test_an_absolute_project_keel_path_goes_to_the_store_too(tmp_path):
+    root, st, _ = store(tmp_path)
+    box = ToolBox(str(root), "spec")
+    box.write_file(str(root / ".keel" / "specs" / "y.md"), "# Y\n")
+    assert (st / "docs" / "specs" / "y.md").read_text() == "# Y\n" and not (root / ".keel").exists()
+
+
+@pytest.mark.parametrize("name", [".keel/worktrees/x/a.md", ".keel"])
+def test_a_keel_path_that_is_no_keel_file_is_refused_in_a_store_project(tmp_path, name):
+    root, _, _ = store(tmp_path)
+    box = ToolBox(str(root), "spec")
+    assert box._resolve(name) is None
+    assert box.write_file(name, "x").startswith("REFUSED")
+    assert not (root / ".keel").exists()
+
+
+def test_glob_and_grep_search_the_project_folder_only(tmp_path):
+    root, st, _ = store(tmp_path)
+    (st / "docs" / "specs").mkdir(parents=True, exist_ok=True)
+    (st / "docs" / "specs" / "a.md").write_text("needle\n")
+    (root / "src.py").write_text("needle = 1\n")
+    box = ToolBox(str(root), "spec")
+    for out in (box.glob("*.md", ".keel/specs"), box.glob("*.md", str(st / "docs" / "specs")),
+                box.grep("needle", ".keel/specs")):
+        assert out.startswith("ERROR:") and "searches the project folder only" in out
+    assert "src.py" in box.grep("needle")

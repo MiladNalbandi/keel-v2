@@ -236,9 +236,12 @@ class ToolBox:
 
     def _resolve(self, path: str) -> tuple[Path, str] | None:
         """(the real file, the path the rules judge). #246: a store project keeps keel's files in keel's storage; the
-        agent names them as .keel/… (or by their real path in this project's own store) and the rules see .keel/…"""
+        agent names them as .keel/… (or by their real path in this project's own store) and the rules see .keel/…
+        A .keel path of a store project that is not one of keel's files is refused (None), never put in the project."""
         p = Path(path)
         kept = self._in_store(p)
+        if kept is False:
+            return None
         if kept is not None:
             return kept
         full = (p if p.is_absolute() else Path(self.root) / p).resolve()
@@ -248,7 +251,9 @@ class ToolBox:
             return None
         return full, rel
 
-    def _in_store(self, p: Path) -> tuple[Path, str] | None:
+    def _in_store(self, p: Path) -> tuple[Path, str] | None | bool:
+        """A store project's keel file: (its file, its .keel/… name); False: a .keel path that is not one of keel's
+        files (refused); None: not keel's (the project folder decides)."""
         from .. import layout, projects
 
         try:
@@ -257,12 +262,17 @@ class ToolBox:
             return None
         if hit is None or hit.mode != "store" or hit.store is None:
             return None
+        root = os.path.normpath(os.path.abspath(self.root))
+        whole = os.path.normpath(p if p.is_absolute() else os.path.join(root, p))
+        if whole == root + os.sep + ".keel" or whole.startswith(root + os.sep + ".keel" + os.sep):
+            rel = os.path.relpath(whole, root).replace(os.sep, "/")      # .keel/specs/../specs/x.md → .keel/specs/x.md
+            f = layout.project_file_or_none(self.root, rel) if rel != ".keel" else None
+            if f is None:
+                return False                                        # .keel itself, .keel/worktrees/…: not keel's files
+            projects.ensure_store(hit)
+            return f, rel
         if not p.is_absolute():
-            rel = p.as_posix().removeprefix("./")
-            if not rel.startswith(".keel/"):
-                return None
-            f = layout.project_file_or_none(self.root, rel)
-            return (f, rel) if f is not None else None
+            return None
         real = Path(os.path.realpath(p))
         store = Path(os.path.realpath(hit.store))
         if real != store and store not in real.parents:      # another project's store, or no store at all
@@ -481,6 +491,10 @@ class ToolBox:
         if not r:
             return self._outside(tool, path or "")
         full, rel = r
+        if not full.is_relative_to(Path(self.root).resolve()):
+            # #246 keel's files of a store project are in keel's storage: a search walks the project folder only
+            return (f"ERROR: {rel} is one of keel's files, kept outside the project: {tool} searches the project "
+                    "folder only. Read the file by its .keel/… name instead.")
         if not full.exists():
             return f"ERROR: {rel or '.'} does not exist."
         return full, rel
