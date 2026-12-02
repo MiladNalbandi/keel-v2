@@ -214,3 +214,21 @@ def store_for_write(path: str | os.PathLike) -> Project | None:
         raise StoreUnavailable()
     raise StoreUnavailable(f"{path} is not one of keel's projects, so keel has no place for its files.",
                            "Add the folder as a project first (the Projects page, or keel2 add).")
+
+
+def ensure_store(p: Project) -> None:
+    """Makes a store project's folders with their modes (issue #246; docker/keel-start lock_data sets the same at
+    start): the store 0710 (the agents' user passes, cannot list), docs/ group read-write with setgid (new files keep
+    keel's group), private/ 0700 (keel's only). Nothing for another mode."""
+    if p.mode != "store" or p.store is None:
+        return
+    for folder, mode in ((p.store, 0o710), (p.store / "docs", 0o2770), (p.store / "private", 0o700)):
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            os.chmod(folder, mode)
+        except OSError:
+            pass
+    try:
+        os.chmod(p.store.parent, 0o710)          # <KEEL_DATA>/projects: pass through only
+    except OSError:
+        pass

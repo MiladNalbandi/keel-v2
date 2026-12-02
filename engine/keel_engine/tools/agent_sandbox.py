@@ -191,7 +191,31 @@ def _project(path: str) -> str:
     return worktrees.project_of(path) or path
 
 
-def _bwrap_argv(argv: list[str], hide: list[str], keep: str | None, cwd: str | None = None,
+def _keeps(keep: str | list[str] | None) -> list[str]:
+    return [k for k in ([keep] if isinstance(keep, str) else list(keep or [])) if k]
+
+
+def keeps(cwd: str) -> list[str]:
+    """The folders that stay open for a command in `cwd`: its project (or the project of keel's worktree it is in), and
+    for a store project (issue #246) that project's own docs/ in keel's storage, never its private/ part and never
+    another project's store."""
+    from .. import projects
+
+    real = os.path.realpath(cwd)
+    out = [_project(real)]
+    try:
+        hit = projects.of(real)
+    except Exception:  # noqa: BLE001 - no answer: the project only
+        hit = None
+    if hit is not None and hit.mode == "store" and hit.store is not None:
+        projects.ensure_store(hit)                          # a fresh store: bwrap cannot bind a folder that is not there
+        docs = os.path.realpath(hit.store / "docs")
+        if os.path.isdir(docs):
+            out.append(docs)
+    return out
+
+
+def _bwrap_argv(argv: list[str], hide: list[str], keep: str | list[str] | None, cwd: str | None = None,
                 ro: list[str] | None = None) -> list[str]:
     # --unshare-pid stays: without it /proc/<keel's pid>/root shows keel's folders as keel sees them
     out = [str(_found.get("bwrap") or "bwrap"), "--dev-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "--die-with-parent"]
@@ -203,10 +227,12 @@ def _bwrap_argv(argv: list[str], hide: list[str], keep: str | None, cwd: str | N
         out += ["--ro-bind", r, r]
     for h in hide:
         out += ["--tmpfs", h]
-    if keep and any(_inside(keep, f) for f in [*hide, *ro]):
-        out += ["--bind", keep, keep]
+    for k in _keeps(keep):
+        if not any(_inside(k, f) for f in [*hide, *ro]):
+            continue
+        out += ["--bind", k, k]
         for h in hide:                                      # the project's bind shows what is under it again
-            if _inside(h, keep) and h != keep:
+            if _inside(h, k) and h != k:
                 out += ["--tmpfs", h]
     if cwd:
         out += ["--chdir", cwd]
@@ -217,7 +243,7 @@ def _sb_string(s: str) -> str:
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def macos_profile(hide: list[str], keep: str | None, ro: list[str] | None = None) -> str:
+def macos_profile(hide: list[str], keep: str | list[str] | None, ro: list[str] | None = None) -> str:
     """The sandbox-exec profile: everything allowed, keel's folders not (the later rule wins), keel's programs read
     only, the folders above them not renamed, the project folder again (without keel's folders inside it)."""
     ro = list(ro or [])
@@ -229,15 +255,17 @@ def macos_profile(hide: list[str], keep: str | None, ro: list[str] | None = None
         lines.append("(deny file-write* " + " ".join(f"(subpath {_sb_string(r)})" for r in ro) + ")")
     if hide:
         lines.append("(deny file-read* file-write* " + " ".join(f"(subpath {_sb_string(h)})" for h in hide) + ")")
-    if keep and any(_inside(keep, f) for f in [*hide, *ro]):
-        lines.append(f"(allow file-read* file-write* (subpath {_sb_string(keep)}))")
-        inner = [h for h in hide if _inside(h, keep) and h != keep]
+    for k in _keeps(keep):
+        if not any(_inside(k, f) for f in [*hide, *ro]):
+            continue
+        lines.append(f"(allow file-read* file-write* (subpath {_sb_string(k)}))")
+        inner = [h for h in hide if _inside(h, k) and h != k]
         if inner:
             lines.append("(deny file-read* file-write* " + " ".join(f"(subpath {_sb_string(h)})" for h in inner) + ")")
     return "\n".join(lines)
 
 
-def _macos_argv(argv: list[str], hide: list[str], keep: str | None, ro: list[str] | None = None) -> list[str]:
+def _macos_argv(argv: list[str], hide: list[str], keep: str | list[str] | None, ro: list[str] | None = None) -> list[str]:
     return ["/usr/bin/sandbox-exec", "-p", macos_profile(hide, keep, ro), *argv]
 
 
@@ -280,9 +308,9 @@ def wrap(argv: list[str], cwd: str | None = None) -> list[str]:
     if not hide:
         return list(argv)
     b = backend()
-    keep = _project(os.path.realpath(cwd)) if cwd else None
+    keep = keeps(cwd) if cwd else []
     # the keel2 script inside the project (a keel checkout): the project's own file, the agent may change it
-    ro = [r for r in read_only() if not (keep and os.path.isfile(r) and _inside(r, keep))]
+    ro = [r for r in read_only() if not (keep and os.path.isfile(r) and _inside(r, keep[0]))]
     if b == "bwrap":
         return _bwrap_argv(list(argv), hide, keep, os.path.realpath(cwd) if cwd else None, ro)
     if b == "sandbox-exec":

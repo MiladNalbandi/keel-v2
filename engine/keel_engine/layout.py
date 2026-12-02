@@ -209,6 +209,8 @@ def keel_file(root: str | Path, logical: str, write: bool = False) -> Path:
     hit = projects.store_for_write(root) if write else projects.of(root)
     if hit is None or hit.mode != "store" or hit.store is None:
         return Path(root).joinpath(*parts)
+    if write:
+        projects.ensure_store(hit)
     base = hit.store / store_part(logical)
     f = base.joinpath(*parts[1:])
     real, top = os.path.realpath(f), os.path.realpath(base)

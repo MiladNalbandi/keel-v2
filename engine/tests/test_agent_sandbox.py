@@ -416,3 +416,89 @@ def test_for_real_keels_folders_cannot_be_renamed_into_view_or_keels_programs_ch
         assert not (copied / "data" / "keel.db").exists()
     code, out = testcmd.run(str(tmp_path), f"cat '{native / 'run' / 'token'}' '{tmp_path / 'copied' / 'run' / 'token'}'", 60)
     assert "the-internal-token" not in out
+
+
+# ------------------------------------------------------------------ #246 a store project's docs/ stay open
+
+
+@pytest.fixture
+def shop_store(native, tmp_path, monkeypatch):
+    from keel_engine import projects
+
+    monkeypatch.setenv("KEEL_WORKTREES", str(tmp_path / "wt-home"))
+    root = tmp_path / "shop"
+    root.mkdir()
+    other = tmp_path / "blog"
+    other.mkdir()
+    projects.forget()
+    projects._rows.clear()
+    projects.load([{"id": "shop", "root": str(root), "storage": "store"},
+                   {"id": "blog", "root": str(other), "storage": "store"}])
+    for pid in ("shop", "blog"):
+        projects.ensure_store(projects.by_id(pid))
+    yield root, projects.store_dir("shop"), projects.store_dir("blog")
+    projects.forget()
+    projects._rows.clear()
+
+
+def test_a_store_projects_docs_stay_open_but_not_its_private_part_or_another_store(shop_store, monkeypatch):
+    root, store, other = shop_store
+    monkeypatch.setitem(agent_sandbox._found, "backend", "bwrap")
+    argv = agent_sandbox.wrap(["/bin/sh", "-c", "cat spec"], str(root))
+    assert _keep_bind(argv, _real(store / "docs")) > 0
+    assert _keep_bind(argv, _real(store / "private")) == -1 and _keep_bind(argv, _real(store)) == -1
+    assert _keep_bind(argv, _real(other / "docs")) == -1
+    monkeypatch.setitem(agent_sandbox._found, "backend", "sandbox-exec")
+    prof = agent_sandbox.wrap(["/bin/sh", "-c", "cat spec"], str(root))[2]
+    deny = prof.index("(deny file-read* file-write*")
+    assert deny < prof.index(f'(allow file-read* file-write* (subpath "{_real(store / "docs")}"))')
+    assert _real(store / "private") not in prof.split("(allow", 1)[-1]
+    assert f'(subpath "{_real(other / "docs")}")' not in prof
+
+
+def test_a_legacy_project_opens_nothing_in_keels_storage(native, tmp_path, monkeypatch):
+    root = tmp_path / "plain"
+    root.mkdir()
+    assert agent_sandbox.keeps(str(root)) == [_real(root)]
+
+
+def test_a_store_is_made_with_its_modes(shop_store):
+    _, store, _ = shop_store
+    assert oct(os.stat(store).st_mode & 0o7777) == "0o710"
+    assert oct(os.stat(store / "docs").st_mode & 0o7777) == "0o2770"
+    assert oct(os.stat(store / "private").st_mode & 0o7777) == "0o700"
+    assert oct(os.stat(store.parent).st_mode & 0o7777) == "0o710"
+
+
+def test_for_real_a_store_projects_docs_are_open_and_its_private_part_and_other_stores_are_not(shop_store):
+    _need_backend()
+    root, store, other = shop_store
+    (store / "docs" / "specs").mkdir(parents=True, exist_ok=True)
+    (store / "docs" / "specs" / "a.md").write_text("the spec\n")
+    (store / "private" / "config.yml").write_text("the-private-config\n")
+    (other / "docs" / "b.md").write_text("the-other-projects-doc\n")
+    code, out = testcmd.run(str(root), f"cat '{store}/docs/specs/a.md'; echo note > '{store}/docs/specs/new.md'; "
+                                       f"cat '{store}/private/config.yml'; cat '{other}/docs/b.md'; echo done", 60)
+    assert "the spec" in out and "done" in out
+    assert (store / "docs" / "specs" / "new.md").read_text().strip() == "note"
+    assert "the-private-config" not in out and "the-other-projects-doc" not in out
+
+
+def test_for_real_a_fresh_store_project_without_docs_still_runs_commands(shop_store):
+    _need_backend()
+    root, store, _ = shop_store
+    import shutil as _sh
+
+    _sh.rmtree(store / "docs")
+    code, out = testcmd.run(str(root), "echo works", 60)
+    assert code == 0 and "works" in out
+    assert (store / "docs").is_dir()
+
+
+def test_keeps_makes_a_missing_docs_folder_before_it_opens_it(shop_store):
+    root, store, _ = shop_store
+    import shutil as _sh
+
+    _sh.rmtree(store / "docs")
+    assert agent_sandbox.keeps(str(root)) == [_real(root), _real(store / "docs")]
+    assert (store / "docs").is_dir()
