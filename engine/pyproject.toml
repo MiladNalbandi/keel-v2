@@ -1,6 +1,6 @@
 [project]
 name = "keel-engine"
-version = "0.45.8"
+version = "0.45.9"
 description = "keel v2 engine: runs keel workflows as LangGraph graphs"
 requires-python = ">=3.12"
 dependencies = [
