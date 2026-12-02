@@ -404,7 +404,8 @@ class ToolSet:
         """Files the model read that changed on disk since (not by its own Write or Edit): it should know."""
         out = []
         for rel, at in list(self.read_at.items()):
-            full = Path(self.box.root) / rel
+            r = self._rel(rel)                       # #246: a .keel/… file of a store project is in keel's storage
+            full = r[0] if r else Path(self.box.root) / rel
             try:
                 now = full.stat().st_mtime
             except OSError:
