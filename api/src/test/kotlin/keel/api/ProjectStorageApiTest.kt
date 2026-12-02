@@ -14,6 +14,7 @@ import java.nio.file.Files
 class ProjectStorageApiTest : ApiTest() {
 
     @Autowired lateinit var service: ProjectService
+    @Autowired lateinit var jdbc: org.springframework.jdbc.core.JdbcTemplate
 
     @Test
     fun `a project is legacy until its storage is set, and a keel folder made later does not change it`() {
@@ -99,5 +100,37 @@ class ProjectStorageApiTest : ApiTest() {
         val base = service.worktreesBase(pid, root)
         assertThat(base).isEqualTo(service.worktreesHome().resolve(pid))
         assertThat(base.startsWith(root)).isFalse()
+    }
+
+    @Test
+    fun `a new project's mode follows KEEL_STORAGE_DEFAULT unless it has keel files of its own`() {
+        val plain = Files.createTempDirectory("keel-first").resolve("plain").also { Files.createDirectories(it) }
+        val withKeel = Files.createTempDirectory("keel-first").resolve("withkeel").also { Files.createDirectories(it.resolve(".keel")) }
+        val repoLayout = Files.createTempDirectory("keel-first").resolve("repo").also { Files.createDirectories(it.resolve("docs/specs")) }
+        // the default today: legacy for every project
+        assertThat(service.firstStorage(plain)).isEqualTo("legacy")
+        // with the flip: store for a folder without keel files, legacy for one that has them
+        val flipped = ProjectService::class.java.getDeclaredField("props").apply { isAccessible = true }
+        val before = flipped.get(service) as keel.api.common.KeelProperties
+        try {
+            flipped.set(service, before.copy(storageDefault = "store"))
+            assertThat(service.firstStorage(plain)).isEqualTo("store")
+            assertThat(service.firstStorage(withKeel)).isEqualTo("legacy")
+            assertThat(service.firstStorage(repoLayout)).isEqualTo("legacy")
+        } finally {
+            flipped.set(service, before)
+        }
+    }
+
+    @Test
+    fun `a project known before gets its mode once and keeps it`() {
+        val (pid, root) = newProject("storage-fill")
+        jdbc.update("UPDATE projects SET storage = NULL WHERE id = ?", pid)
+        assertThat(service.fillStorage()).isGreaterThanOrEqualTo(1)
+        assertThat(service.storageOf(pid)).isEqualTo("legacy")
+        Files.createDirectories(root.resolve(".keel"))
+        service.setStorage(pid, "store")
+        assertThat(service.fillStorage()).isEqualTo(0)                  // set rows are never guessed again
+        assertThat(service.storageOf(pid)).isEqualTo("store")
     }
 }

@@ -4,7 +4,7 @@ Status: approved by goldfish review round 3 (Dash: STU-115, STU-116, STU-117); M
 Files in keel's data folder (not database rows) and the four phases are kept as written.
 
 Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engine callers through
-`layout.keel_file` / `layout.project_file`), 3a in 0.45.0 (PR #293), 3b in 0.45.1 (PR #301), 3c in 0.45.2 (PR #303), 3d in 0.45.3 (PR #306), 3e in 0.45.4 (PR #308), 3f in 0.45.5 (PR #310), 3g in 0.45.6 (PR #312), 3h in 0.45.7 (PR #314), 3i in 0.45.8 (PR #316). Phase 3 comes in several PRs:
+`layout.keel_file` / `layout.project_file`), 3a in 0.45.0 (PR #293), 3b in 0.45.1 (PR #301), 3c in 0.45.2 (PR #303), 3d in 0.45.3 (PR #306), 3e in 0.45.4 (PR #308), 3f in 0.45.5 (PR #310), 3g in 0.45.6 (PR #312), 3h in 0.45.7 (PR #314), 3i in 0.45.8 (PR #316), 3j in 0.45.9 (PR #318). Phase 3 comes in several PRs:
 - 3a (engine): the rule guard sees a store's `private/` config and rules as `.keel/`'s (`layout.logical_of`), cited
   `.keel/…` files are found in the store (citations, knowledge `on_disk`, fake model), and a write keel cannot place
   answers 409 with a hint (`projects.StoreUnavailable`).
@@ -52,7 +52,19 @@ Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engi
   (`knowledge.Files.disk` lists `<store>/docs` as `.keel/…`), never its private part. Phase 3 is complete with this.
   To test in phase 4 (Pixel, #318): a file link inside `docs/` is listed; reading it relies on the resolver refusing
   links out of the store.
-- Next: phase 4: the default flip, the migration, export, docs and the e2e journeys.
+- Phase 3 complete in 0.45.9 (PR #318).
+- Phase 4 in PRs; the default flips only in the last one:
+  - 4a (measured, no PR): real CodeGraph 1.6.4 in a `_graph`-style detached worktree (its `.git` is a file) of
+    keel-v2 (3,002 tracked files): `init` 31 s, index 184 MB, `sync` after a new HEAD 1 s, `status` reads it. The
+    fallback (graph off in store mode) is not needed.
+  - 4b: the storage mode a project gets once (`ProjectService.firstStorage`: legacy when it has `.keel` or repo-layout
+    files, else `KEEL_STORAGE_DEFAULT`), for new projects at register and for older rows (NULL) at start
+    (`fillStorage`). The default stays `legacy` until 4e.
+  - 4c: Inbox migration legacy → store (two OKs: copy, then delete the old `.keel`; a "no" is remembered) + the
+    `legacy-keel` e2e journey.
+  - 4d: export switch (store ↔ export) + the `export` e2e journey.
+  - 4e: README / GUIDE / layout docs, `content/agents` texts, the `no-keel-files` e2e journey, and the flip:
+    `KEEL_STORAGE_DEFAULT=store` by default. Release.
 When the build starts, the tasks below are tracked as an OpenSpec change `no-keel-folder`.
 
 ## Context
