@@ -57,6 +57,12 @@ def test_worktree_fit_for_a_store_project_wants_keels_worktrees_folder_mounted(t
     with_base = COMPOSE_ONLY_ROOT.replace("      - vendor:", f"      - {home}/shop:/worktrees\n      - vendor:")
     (root / "compose.yml").write_text(with_base)
     assert container.worktree_fit(str(root))["ok"] is True            # this project's worktrees folder
+    other = COMPOSE_ONLY_ROOT.replace("      - vendor:", f"      - {home}/other:/worktrees\n      - vendor:")
+    (root / "compose.yml").write_text(other)
+    assert container.worktree_fit(str(root))["ok"] is False           # another project's worktrees: not this one's
+    variable = COMPOSE_ONLY_ROOT.replace("      - vendor:", "      - ${KEEL_WORKTREES}:/worktrees\n      - vendor:")
+    (root / "compose.yml").write_text(variable)
+    assert container.worktree_fit(str(root))["ok"] is True            # the variable keel sets for test commands
     old = COMPOSE_ONLY_ROOT.replace("      - vendor:", "      - ./.keel/worktrees:/worktrees\n      - vendor:")
     (root / "compose.yml").write_text(old)
     assert container.worktree_fit(str(root))["ok"] is False           # the old in-project folder is not used any more
@@ -70,3 +76,8 @@ def test_a_hunts_fix_flow_from_a_store_worktree_gets_its_own_worktree_of_the_pro
     out = bug.own_worktree(hunt, "fix", {"hunt": "h1"}, None, "Fix the cart")
     assert out is not None and out["root"].startswith(str(tmp_path / "wt-home" / "shop") + "/")
     assert worktrees.project_of(out["root"]) == str(root)
+
+
+def test_project_of_an_unknown_id_in_keels_worktrees_folder_is_none(tmp_path):
+    store_shop(tmp_path)
+    assert worktrees.project_of(str(tmp_path / "wt-home" / "nobody" / "flow-1")) is None
