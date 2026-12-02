@@ -37,23 +37,23 @@ class KnowledgeService(
         val root = projects.root(pid)
         val out = mutableListOf<KeelDoc>()
         fun add(rel: String, what: String, by: String, status: String = "ok") {
-            val f = root.resolve(rel)
+            val f = keelPath(root, rel)
             if (Files.exists(f)) out += KeelDoc(rel, what, by, mtime(f), status)
         }
         val lay = Layout.resolve(root)
         // every spec folder of the layout (a mixed project has .keel/specs and docs/specs: both show)
-        specFiles(root, lay).forEach { add(it, "Spec — ${countAcs(root.resolve(it))} ACs", "explorer + you") }
+        specFiles(root, lay).forEach { add(it, "Spec — ${countAcs(keelPath(root, it))} ACs", "explorer + you") }
         val cfg = ClassifyConfig.load(root)
         contractFiles(root, cfg).forEach { add(it, "Contract", "explorer") }
-        lay.adrDirs.forEach { d -> listMd(root.resolve(d)).forEach { add("$d/${it.fileName}", "Decision — ${title(it)}", "you") } }
+        lay.adrDirs.forEach { d -> listMd(keelPath(root, d)).forEach { add("$d/${it.fileName}", "Decision — ${title(it)}", "you") } }
         val kb = knowledge(root)
         if (kb.any { it.status != "missing" }) {
             val written = kb.count { it.status != "missing" }
             val stale = kb.filter { it.status == "stale" }.map { it.id }
-            val dir = lay.knowledgeDirs.firstOrNull { Files.isDirectory(root.resolve(it)) } ?: lay.knowledge
+            val dir = lay.knowledgeDirs.firstOrNull { Files.isDirectory(keelPath(root, it)) } ?: lay.knowledge
             out += KeelDoc(
                 "$dir/", "Knowledge base — $written sections", "librarian",
-                mtime(root.resolve(dir)), if (stale.isEmpty()) "ok" else "check",
+                mtime(keelPath(root, dir)), if (stale.isEmpty()) "ok" else "check",
             )
         }
         // keel v2's own files only: a flow's state and events live in the engine (/data), not in the project.
@@ -65,7 +65,7 @@ class KnowledgeService(
 
     /** The specs of every spec folder the layout reads, as paths from the root. */
     fun specFiles(root: Path, lay: Layout = Layout.resolve(root)): List<String> =
-        lay.specDirs.flatMap { d -> listMd(root.resolve(d)).map { "$d/${it.fileName}" } }
+        lay.specDirs.flatMap { d -> listMd(keelPath(root, d)).map { "$d/${it.fileName}" } }
 
     /** Where keel keeps this project's files (GET /api/projects/{pid}/layout). */
     fun layout(pid: String): Layout = Layout.resolve(projects.root(pid))
@@ -154,11 +154,11 @@ class KnowledgeService(
      */
     fun knowledge(root: Path): List<KnowledgeSection> {
         val lay = Layout.resolve(root)
-        val extra = lay.knowledgeDirs.flatMap { d -> listMd(root.resolve(d)).map { it.fileName.toString().removeSuffix(".md") } }
+        val extra = lay.knowledgeDirs.flatMap { d -> listMd(keelPath(root, d)).map { it.fileName.toString().removeSuffix(".md") } }
             .distinct().filter { it !in SECTIONS && it.lowercase() != "readme" && it != "index" }
         return (SECTIONS + extra).map { s ->
             val rel = lay.knowledgeFile(root, s)
-            val f = root.resolve(rel)
+            val f = keelPath(root, rel)
             if (!Files.isRegularFile(f)) return@map KnowledgeSection(s, "missing", 0, 0)
             val text = Files.readString(f)
             val words = text.split(Regex("\\s+")).count { it.isNotBlank() }
@@ -172,7 +172,7 @@ class KnowledgeService(
     /** When a file the section cites last changed (commit time, seconds), or null when it cites no file that exists. */
     private fun citedChange(root: Path, text: String): Long? {
         val cited = CITATION.findAll(text).map { it.groupValues[1] }.distinct()
-            .filter { !it.contains("..") && Files.isRegularFile(root.resolve(it)) }.take(200).toList()
+            .filter { !it.contains("..") && Files.isRegularFile(keelPath(root, it)) }.take(200).toList()
         if (cited.isEmpty()) return null
         return workspace.gitOut(root, "log", "-1", "--format=%ct", "--", *cited.toTypedArray())?.toLongOrNull()
     }
@@ -182,4 +182,8 @@ class KnowledgeService(
         val FACT_KINDS = setOf("fact", "rule", "flaky", "unlock")
         val CITATION = Regex("`([A-Za-z0-9_@./-]+\\.[A-Za-z0-9]+):(\\d+)(?:-(\\d+))?`")
     }
+
+    /** #246 a file keel names relative to the project: keel's .keel/… files through the resolver (a store project keeps
+     *  them in keel's storage), any other path (or a .keel path that is not keel's) in the project as before. */
+    private fun keelPath(root: Path, rel: String): Path = Layout.projectFileOrNull(root, rel) ?: root.resolve(rel)
 }

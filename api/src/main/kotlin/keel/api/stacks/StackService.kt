@@ -106,7 +106,7 @@ class StackService(
      * or yml files in `<dir>` or `<dir>/stacks`. Up to 3 levels deep.
      */
     private fun projectDefs(root: Path): List<StackDef> {
-        val dir = root.resolve(".keel/stacks")
+        val dir = keel.api.knowledge.Layout.keelFile(root, ".keel/stacks")
         if (!Files.isDirectory(dir)) return emptyList()
         return runCatching {
             Files.walk(dir, 3).use { w -> w.filter { Files.isRegularFile(it) && it.toString().endsWith(".yml") }.sorted().toList() }
@@ -124,7 +124,7 @@ class StackService(
      *  plus this clone's own switches, <git common dir>/keel/stacks.json {off, on} (engine runtime/stacks.py local_file):
      *  a committed config.yml is not changed by a switch, so the tree stays clean. */
     private fun turnedOff(root: Path): Set<String> {
-        val f = root.resolve(".keel/config.yml")
+        val f = keel.api.knowledge.Layout.keelFile(root, ".keel/config.yml")
         val block = if (Files.isRegularFile(f)) runCatching { Yaml.readMap(Files.readString(f)) }.getOrNull()?.get("stacks") as? Map<*, *> else null
         val shared = block?.let { strings(it["ignore"]).toSet() }.orEmpty()
         val common = runCatching { Proc.run(listOf("git", "rev-parse", "--git-common-dir"), root, 10) }.getOrNull()
@@ -138,7 +138,7 @@ class StackService(
 
     /** .keel/stacks/.installed.json: the stacks a marketplace install saved. */
     private fun installed(root: Path): Map<String, Map<String, Any?>> {
-        val f = root.resolve(".keel/stacks/.installed.json")
+        val f = keel.api.knowledge.Layout.keelFile(root, ".keel/stacks/.installed.json")
         if (!Files.isRegularFile(f)) return emptyMap()
         @Suppress("UNCHECKED_CAST")
         return runCatching { mapper.readValue(f.toFile(), Map::class.java) as Map<String, Any?> }.getOrDefault(emptyMap())
@@ -156,7 +156,7 @@ class StackService(
         "keel pack" -> Origin("keel pack", false, "It is not installed in this project: nothing to remove.", null)
         else -> {
             val mine = have[d.name]?.takeIf { it["source"] == "marketplace" }
-            val base = root.resolve(".keel/stacks")
+            val base = keel.api.knowledge.Layout.keelFile(root, ".keel/stacks")
             when {
                 mine != null -> {
                     val sha = mine["sha256"]?.toString()
@@ -344,7 +344,7 @@ class StackService(
         if (!Regex("^[a-z0-9][a-z0-9-]{0,40}$").matches(name)) {
             throw BadRequest("The stack name is not valid", "Use lower case letters, digits and dashes, like my-api.")
         }
-        val target = root.resolve(".keel/stacks/$name.yml")
+        val target = keel.api.knowledge.Layout.keelFile(root, ".keel/stacks/$name.yml")
         if (Files.exists(target) || projectDefs(root).any { it.name == name }) throw Conflict("This project already has a stack called \"$name\"")
         val all = shipped()
         val source = when {
@@ -373,7 +373,7 @@ class StackService(
         if (!stack.installable) throw Conflict("\"$name\" ships with keel", "It is always there; nothing to install.")
         val pack = packs().firstOrNull { it.name == name }?.file?.parent
             ?: throw NotFound("No keel pack called \"$name\"", "GET /stacks lists them.")
-        val target = root.resolve(".keel/stacks").resolve(pack.fileName.toString())
+        val target = keel.api.knowledge.Layout.keelFile(root, ".keel/stacks").resolve(pack.fileName.toString())
         if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) copyTree(pack, target)
         return get(pid, name)
     }
@@ -402,7 +402,7 @@ class StackService(
      * whose lane is web. Without one the Code page counts server-rendered pages as the backend's, like the guard.
      */
     fun hasWebLayer(root: Path): Boolean {
-        val f = root.resolve(".keel/config.yml")
+        val f = keel.api.knowledge.Layout.keelFile(root, ".keel/config.yml")
         val cfg = if (Files.isRegularFile(f)) runCatching { Yaml.readMap(Files.readString(f)) }.getOrNull().orEmpty() else emptyMap()
         val cmds = cfg["commands"] as? Map<*, *> ?: emptyMap<String, Any>()
         if (WEB_TEST_KEYS.any { cmds[it]?.toString()?.isNotBlank() == true }) return true

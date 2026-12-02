@@ -83,7 +83,7 @@ class GitWorkspace : Workspace {
     private fun remoteRef(root: Path, ref: String) = ref.isNotBlank() && git(root, "show-ref", "--verify", "--quiet", "refs/remotes/$ref").ok
 
     private fun config(root: Path): Map<String, Any?> {
-        val f = root.resolve(".keel/config.yml")
+        val f = keel.api.knowledge.Layout.keelFile(root, ".keel/config.yml")
         return if (Files.isRegularFile(f)) runCatching { Yaml.readMap(Files.readString(f)) }.getOrNull() ?: emptyMap() else emptyMap()
     }
 

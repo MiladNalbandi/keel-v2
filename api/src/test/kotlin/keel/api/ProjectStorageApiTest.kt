@@ -49,4 +49,29 @@ class ProjectStorageApiTest : ApiTest() {
         Files.createSymbolicLink(store.resolve("docs/specs"), root)
         assertThatThrownBy { Layout.keelFile(root, ".keel/specs/a.md", store) }.hasMessageContaining("leaves")
     }
+
+    @Test
+    fun `a store project's config, specs and knowledge are read from its store`() {
+        val (pid, root) = newProject("storage-read")
+        service.setStorage(pid, "store")
+        val store = service.storeOf(pid)!!
+        Files.createDirectories(store.resolve("private"))
+        Files.writeString(store.resolve("private/config.yml"), "commit:\n  author_name: Store Person\n")
+        Files.createDirectories(store.resolve("docs/specs"))
+        Files.writeString(store.resolve("docs/specs/001-a.md"), "# A\n\n## Acceptance criteria\n- AC-1 works\n")
+        Files.createDirectories(store.resolve("docs/knowledge"))
+        Files.writeString(store.resolve("docs/knowledge/stack.md"), "# stack\n")
+
+        assertThat(service.storeOfRoot(root)).isEqualTo(store)
+        assertThat(service.storeOfRoot(root.resolve("src"))).isEqualTo(store)
+        assertThat(service.configured(root)).isTrue()
+        assertThat(Layout.resolve(root).knowledgeFile(root, "stack")).isEqualTo(".keel/knowledge/stack.md")
+        val docs = get("/api/projects/$pid/keel-docs").andExpect(status().isOk).json().map { it["path"].asText() }
+        assertThat(docs).contains(".keel/specs/001-a.md", ".keel/config.yml")
+        assertThat(Files.exists(root.resolve(".keel"))).isFalse()
+
+        service.setStorage(pid, "legacy")
+        assertThat(service.storeOfRoot(root)).isNull()
+        assertThat(service.configured(root)).isFalse()
+    }
 }

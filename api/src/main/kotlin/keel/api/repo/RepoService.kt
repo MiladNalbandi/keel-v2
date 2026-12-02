@@ -393,7 +393,7 @@ class RepoService(
     /** The names and e-mails keel commits as by itself: KeelBot, or `.keel/config.yml` commit.author_name / author_email.
      *  A commit by the person is keel's when it ends with the KeelBot co-author line. */
     fun keelAuthors(root: Path): Set<String> {
-        val f = root.resolve(".keel/config.yml")
+        val f = keel.api.knowledge.Layout.keelFile(root, ".keel/config.yml")
         val cfg = if (Files.isRegularFile(f)) Yaml.readMap(runCatching { Files.readString(f) }.getOrDefault("")) else null
         val c = cfg?.get("commit") as? Map<*, *>
         return setOfNotNull("keelbot", "KeelBot", KEELBOT_EMAIL, c?.get("author_name")?.toString(), c?.get("author_email")?.toString())
