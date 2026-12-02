@@ -135,7 +135,7 @@ class SkillService(
     }
 
     private fun record(pid: String): RepoRecord? {
-        val f = projects.root(pid).resolve(RECORD)
+        val f = keel.api.knowledge.Layout.keelFile(projects.root(pid), RECORD)    // #246 a store project keeps it in keel's storage
         if (!Files.isRegularFile(f)) return null
         return runCatching { Json.read<RepoRecord>(Files.readString(f)) }.getOrNull()
     }

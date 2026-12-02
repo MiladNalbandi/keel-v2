@@ -32,7 +32,7 @@ data class ClassifyConfig(
     companion object {
         /** Reads `<root>/.keel/config.yml` over keel v1's defaults. */
         fun load(root: Path): ClassifyConfig {
-            val f = root.resolve(".keel/config.yml")
+            val f = keel.api.knowledge.Layout.keelFile(root, ".keel/config.yml")
             val user = if (Files.isRegularFile(f)) Yaml.readMap(Files.readString(f)) ?: emptyMap() else emptyMap()
             val lay = keel.api.knowledge.Layout.resolve(root, user)
             return from(user).copy(specsDir = lay.specs, specsDirs = lay.specDirs, keelDirs = lay.folders())

@@ -109,7 +109,7 @@ class DocHistoryService(private val jdbc: JdbcTemplate, private val projects: Pr
      *  Desktop's file sharing a deleted file still looks present for a moment): then it is missing. */
     fun state(pid: String, root: Path, path: String): String {
         val last = newest(pid, path) ?: return "ok"
-        val f = root.resolve(path)
+        val f = Layout.projectFileOrNull(root, path) ?: root.resolve(path)
         if (!Files.isRegularFile(f)) return if (last.deleted) "deleted" else "missing"
         val bytes = try {
             Files.readAllBytes(f)
@@ -187,6 +187,9 @@ class DocHistoryService(private val jdbc: JdbcTemplate, private val projects: Pr
     /** The file for a keel path, unless it is a symlink or its folder leads outside the project (or, in the external
      *  layout, outside the folder .keel links to). Null: refuse. */
     private fun inside(root: Path, path: String): Path? {
+        val kept = Layout.projectFileOrNull(root, path)?.normalize()
+        // #246 a file in keel's storage: Layout.keelFile has checked that it stays there
+        if (kept != null && !kept.startsWith(root.normalize())) return kept.takeIf { !Files.isSymbolicLink(it) }
         val f = root.resolve(path).normalize()
         if (!f.startsWith(root.normalize()) || Files.isSymbolicLink(f)) return null
         val parent = generateSequence(f.parent) { it.parent }.firstOrNull { Files.exists(it) } ?: return null

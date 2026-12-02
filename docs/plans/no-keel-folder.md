@@ -8,7 +8,11 @@ Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engi
 - 3a (engine): the rule guard sees a store's `private/` config and rules as `.keel/`'s (`layout.logical_of`), cited
   `.keel/…` files are found in the store (citations, knowledge `on_disk`, fake model), and a write keel cannot place
   answers 409 with a hint (`projects.StoreUnavailable`).
-- Still open: api callers, sandbox backends, worktree seeding and the host worktrees folder + `keel2` mount,
+- 3b (api): `Layout.keelFile(root, logical)` / `Layout.projectFile` with the store looked up by
+  `ProjectService.storeOfRoot` (set as `Layout.storeLookup`); `Layout.rawConfig`/`resolve`, `ProjectService.configured`,
+  stacks, `KeelRules.load`, the base branch config, keel authors, the Wiki's keel docs and knowledge, and doc history
+  read through it. Left: `FlowService` `.keel/worktrees` (with the worktree work).
+- Still open: sandbox backends, worktree seeding and the host worktrees folder + `keel2` mount,
   `.keel/worktrees` callers, code graph, VS Code / JetBrains readers, agents' prompts and the harness Read/Write/Edit
   tools (`harness/tools.py`, `harness/context.py`), knowledge `Tree.disk`.
 When the build starts, the tasks below are tracked as an OpenSpec change `no-keel-folder`.

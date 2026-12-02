@@ -12,6 +12,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
  */
 class RepoSkillsApiTest : ApiTest() {
     @org.springframework.beans.factory.annotation.Autowired lateinit var flows: keel.api.flow.FlowService
+    @org.springframework.beans.factory.annotation.Autowired lateinit var projects: keel.api.projects.ProjectService
 
     private val record = """
         {"version": 1, "found_at": "2026-10-26T10:00:00Z",
@@ -105,5 +106,16 @@ class RepoSkillsApiTest : ApiTest() {
         assertThat(found["skills"].size()).isEqualTo(0)
         assertThat(found["found_at"].isNull).isTrue()
         assertThat(get("/api/projects/$pid/skills").json().map { it["source"].asText() }).doesNotContain("repo")
+    }
+
+    @Test
+    fun `a store project's skill record is read from its store`() {
+        val (pid, root) = shop("repo-skills-store")
+        projects.setStorage(pid, "store")
+        val store = projects.storeOf(pid)!!
+        java.nio.file.Files.createDirectories(store.resolve("private"))
+        java.nio.file.Files.move(root.resolve(".keel/project-rules.json"), store.resolve("private/project-rules.json"))
+        val ids = get("/api/projects/$pid/skills").andExpect(status().isOk).json().map { it["id"].asText() }
+        assertThat(ids).contains("shop-fixtures", "shop-glossary")
     }
 }

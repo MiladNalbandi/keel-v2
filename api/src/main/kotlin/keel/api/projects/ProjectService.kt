@@ -9,6 +9,7 @@ import keel.api.common.Slug
 import keel.api.common.Time
 import keel.api.engine.EngineClient
 import keel.api.inbox.InboxService
+import keel.api.knowledge.Layout
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.jdbc.core.JdbcTemplate
@@ -96,6 +97,29 @@ class ProjectService(
         const val STORE = "store"
         const val EXPORT = "export"
         val STORAGE_MODES = setOf(LEGACY, STORE, EXPORT)
+    }
+
+    init {
+        installStoreLookup()
+    }
+
+    /** #246 every Layout.keelFile(root, …) asks this service: the store of the project whose folder holds `root`. */
+    fun installStoreLookup() {
+        Layout.storeLookup = { root -> storeOfRoot(root) }
+    }
+
+    /**
+     * #246 the store of the project whose folder is [root] or holds it: the nearest such project of any mode (as the
+     * engine's projects.of), and its store only when that project is `store`; null otherwise. A database error is not
+     * read as "legacy" (that would put a store project's files into its folder): it fails the call.
+     */
+    fun storeOfRoot(root: Path): Path? {
+        val p = root.toAbsolutePath().normalize()
+        val rows = jdbc.query("SELECT id, root, storage FROM projects") { rs, _ ->
+            Triple(rs.getString(1), Paths.get(rs.getString(2)).toAbsolutePath().normalize(), rs.getString(3)?.trim())
+        }
+        val hit = rows.filter { p.startsWith(it.second) }.maxByOrNull { it.second.nameCount } ?: return null
+        return if (hit.third == STORE) storeOf(hit.first, STORE) else null
     }
 
     private val log = LoggerFactory.getLogger(javaClass)
@@ -323,7 +347,7 @@ class ProjectService(
     }
 
     /** keel 0.18.55 the same test as the engine's (rules/__init__.py `configured`): the project has a .keel/config.yml. */
-    fun configured(root: Path): Boolean = Files.isRegularFile(root.resolve(".keel").resolve("config.yml"))
+    fun configured(root: Path): Boolean = Files.isRegularFile(Layout.keelFile(root, ".keel/config.yml"))
 
     private fun acCounts(thread: JsonNode?): List<Int> {
         val list = thread?.get("acs")

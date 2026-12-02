@@ -34,7 +34,7 @@ data class Layout(
 
     /** The section's file to read: the layout's own, else one in another knowledge folder, else the layout's. */
     fun knowledgeFile(root: Path, section: String): String =
-        knowledgeDirs.map { "$it/$section.md" }.firstOrNull { Files.isRegularFile(root.resolve(it)) && !Files.isSymbolicLink(root.resolve(it)) }
+        knowledgeDirs.map { "$it/$section.md" }.firstOrNull { r -> projectFileOrNull(root, r)?.let { Files.isRegularFile(it) && !Files.isSymbolicLink(it) } == true }
             ?: "$knowledge/$section.md"
 
     /** Every folder keel's own files live in (specs, knowledge, ADRs), for "is this a keel file". */
@@ -83,6 +83,30 @@ data class Layout(
             return f
         }
 
+        /**
+         * #246 the store of the project at [root] (or one of its folders): ProjectService sets it from the database, so
+         * every caller that has only a folder gets the same answer. Null (legacy, export, not a project): the project's
+         * own .keel/.
+         */
+        @Volatile
+        var storeLookup: (Path) -> Path? = { null }
+
+        /** [keelFile] for the project at [root], its store looked up (#246). */
+        fun keelFile(root: Path, logical: String): Path = keelFile(root, logical, storeLookup(root))
+
+        /**
+         * #246 a path keel names relative to the project (docs/specs/x.md, CLAUDE.md, .keel/specs/x.md, a layout's
+         * folder): keel's own .keel/… paths through [keelFile], every other path in the project (engine
+         * layout.project_file).
+         */
+        fun projectFile(root: Path, rel: String): Path {
+            val r = rel.replace('\\', '/').trimEnd('/')
+            return if (r.startsWith(".keel/")) keelFile(root, r) else root.resolve(rel)
+        }
+
+        /** [projectFile] for a path someone named: null instead of an error for a .keel/… path that is not keel's. */
+        fun projectFileOrNull(root: Path, rel: String): Path? = runCatching { projectFile(root, rel) }.getOrNull()
+
         /** The real path of [p] as far as it exists (links followed), the rest appended. */
         private fun realish(p: Path): Path {
             var head = p.toAbsolutePath().normalize()
@@ -97,7 +121,7 @@ data class Layout(
         fun missingText(target: String) = "this project keeps keel's files in $target; add that folder too: keel2 add $target"
 
         fun rawConfig(root: Path): Map<String, Any?> {
-            val f = root.resolve(".keel/config.yml")
+            val f = projectFileOrNull(root, ".keel/config.yml") ?: return emptyMap()
             return runCatching { if (Files.isRegularFile(f)) Yaml.readMap(Files.readString(f)) else null }.getOrNull() ?: emptyMap()
         }
 
@@ -126,7 +150,8 @@ data class Layout(
         private fun existing(root: Path, first: String, others: List<String>, file: Boolean = false): List<String> {
             val out = mutableListOf(first)
             for (d in others) {
-                if (d.isNotEmpty() && d !in out && (if (file) Files.isRegularFile(root.resolve(d)) else Files.isDirectory(root.resolve(d)))) out += d
+                val f = if (d.isNotEmpty()) projectFileOrNull(root, d) else null
+                if (f != null && d !in out && (if (file) Files.isRegularFile(f) else Files.isDirectory(f))) out += d
             }
             return out
         }
@@ -153,7 +178,7 @@ data class Layout(
             val knowledgeDirs = existing(root, p.getValue("knowledge"), listOf(REPO.getValue("knowledge"), HIDDEN.getValue("knowledge")))
             val adrDirs = existing(root, p.getValue("adr"), listOf(REPO.getValue("adr"), HIDDEN.getValue("adr")))
             val runbooks = existing(root, p.getValue("runbook"), listOf(REPO.getValue("runbook"), HIDDEN.getValue("runbook")), file = true)
-                .filter { Files.isRegularFile(root.resolve(it)) && !Files.isSymbolicLink(root.resolve(it)) }
+                .filter { r -> projectFileOrNull(root, r)?.let { Files.isRegularFile(it) && !Files.isSymbolicLink(it) } == true }
             return Layout(name, p.getValue("specs"), p.getValue("knowledge"), p.getValue("adr"), p.getValue("runbook"),
                 p.getValue("claude"), specDirs, knowledgeDirs, adrDirs, runbooks, link, missing)
         }
