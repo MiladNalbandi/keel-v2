@@ -4,7 +4,7 @@ Status: approved by goldfish review round 3 (Dash: STU-115, STU-116, STU-117); M
 Files in keel's data folder (not database rows) and the four phases are kept as written.
 
 Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engine callers through
-`layout.keel_file` / `layout.project_file`), 3a in 0.45.0 (PR #293), 3b in 0.45.1 (PR #301), 3c in 0.45.2 (PR #303), 3d in 0.45.3 (PR #306), 3e in 0.45.4 (PR #308), 3f in 0.45.5 (PR #310). Phase 3 comes in several PRs:
+`layout.keel_file` / `layout.project_file`), 3a in 0.45.0 (PR #293), 3b in 0.45.1 (PR #301), 3c in 0.45.2 (PR #303), 3d in 0.45.3 (PR #306), 3e in 0.45.4 (PR #308), 3f in 0.45.5 (PR #310), 3g in 0.45.6 (PR #312). Phase 3 comes in several PRs:
 - 3a (engine): the rule guard sees a store's `private/` config and rules as `.keel/`'s (`layout.logical_of`), cited
   `.keel/…` files are found in the store (citations, knowledge `on_disk`, fake model), and a write keel cannot place
   answers 409 with a hint (`projects.StoreUnavailable`).
@@ -37,6 +37,9 @@ Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engi
   mode (api down) the hook judges as legacy, and `agent_path` gives the `.keel/…` text; static agent texts in
   `content/agents/` (librarian, lens-reviewer, branch-reviewer, setup-doctor) still name `docs/knowledge/` or
   `.keel/…` and are updated in phase 4 with the docs.
+- 3h (editors): VS Code and JetBrains "Open the spec" open the flow's spec file from the project folder (its `spec`
+  path, else the old title guess), else its text from keel (`GET /api/threads/{tid}/document`) in a read-only tab:
+  with keel in Docker the store is in keel's volume, out of the editor's reach.
 - Still open: code graph, VS Code / JetBrains readers, agents' prompts and the harness Read/Write/Edit tools
   (`harness/tools.py`, `harness/context.py`), knowledge `Tree.disk`.
 When the build starts, the tasks below are tracked as an OpenSpec change `no-keel-folder`.

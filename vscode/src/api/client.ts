@@ -178,6 +178,11 @@ export class KeelApi {
     return this.call("GET", `/api/projects/${enc(pid)}/flows/${enc(tid)}`);
   }
 
+  /** #246 the flow's document (its spec or clarify document) as keel reads it, wherever keel keeps it. */
+  flowDocument(tid: string): Promise<{ path?: string; kind?: string; text?: string; exists?: boolean } | null> {
+    return this.call("GET", `/api/threads/${enc(tid)}/document`);
+  }
+
   history(tid: string): Promise<Checkpoint[]> {
     return this.call("GET", `/api/threads/${enc(tid)}/history`);
   }

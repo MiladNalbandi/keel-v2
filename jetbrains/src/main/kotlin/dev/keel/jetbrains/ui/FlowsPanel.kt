@@ -14,6 +14,8 @@ import dev.keel.jetbrains.api.FlowView
 import dev.keel.jetbrains.api.GateForm
 import dev.keel.jetbrains.api.RunRow
 import dev.keel.jetbrains.api.STEP_NAMES
+import dev.keel.jetbrains.api.SpecSource
+import dev.keel.jetbrains.api.specSource
 import dev.keel.jetbrains.api.ago
 import dev.keel.jetbrains.api.stepOf
 import dev.keel.jetbrains.api.usd
@@ -192,7 +194,7 @@ class FlowsPanel(private val project: Project, parent: Disposable) : JPanel(Bord
             detail.add(a.full())
         }
         val links = mutableListOf<Component>()
-        specFile(t.title)?.let { f -> links += KeelUi.link("Open the spec") { KeelUi.openFile(project, f, 1) } }
+        specAt(t)?.let { at -> links += KeelUi.link("Open the spec") { openSpec(t.threadId, at) } }
         row?.branch?.let { b -> links += KeelUi.muted("branch $b") }
         if (t.acs.isNotEmpty() || links.isNotEmpty()) {
             detail.add(KeelUi.gap(10))
@@ -232,7 +234,7 @@ class FlowsPanel(private val project: Project, parent: Disposable) : JPanel(Bord
         }
         if (pendingSpec) {
             pendingSpec = false
-            specFile(t.title)?.let { KeelUi.openFile(project, it, 1) }
+            specAt(t)?.let { openSpec(t.threadId, it) }
         }
         detail.revalidate()
         detail.repaint()
@@ -254,12 +256,27 @@ class FlowsPanel(private val project: Project, parent: Disposable) : JPanel(Bord
         reload()
     }
 
-    /** `.keel/specs/<title as a slug>.md` when the project has it (the spec step writes it there). */
-    private fun specFile(title: String): String? {
+    /** The flow's spec: its file in the project folder, else (#246) its text from keel. */
+    private fun specAt(t: dev.keel.jetbrains.api.ThreadState): SpecSource? {
         val base = project.basePath ?: return null
-        val slug = title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
-        val rel = ".keel/specs/$slug.md"
-        return rel.takeIf { slug.isNotEmpty() && (File(base, rel).isFile || LocalFileSystem.getInstance().findFileByPath("$base/$rel") != null) }
+        return specSource(t.title, t.spec) { rel -> File(base, rel).isFile || LocalFileSystem.getInstance().findFileByPath("$base/$rel") != null }
+    }
+
+    /** #246 a spec in keel's own storage opens read-only, with the text keel reads (GET /api/threads/{tid}/document). */
+    private fun openSpec(tid: String, at: SpecSource) {
+        when (at) {
+            is SpecSource.File -> KeelUi.openFile(project, at.rel, 1)
+            SpecSource.Keel -> svc.io({ it.flowDocument(tid) }) { r ->
+                val text = r.getOrNull()?.text
+                if (text.isNullOrEmpty()) {
+                    status.text = r.exceptionOrNull()?.let { KeelProjectService.say(it) } ?: "The flow's spec is not written yet."
+                } else {
+                    val name = (r.getOrNull()?.path ?: "spec.md").substringAfterLast('/')
+                    val file = com.intellij.testFramework.LightVirtualFile(name, text).apply { isWritable = false }
+                    com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).openFile(file, true)
+                }
+            }
+        }
     }
 
     private fun stepBar(current: Int, status: String): JPanel {

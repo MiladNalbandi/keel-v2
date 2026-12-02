@@ -168,7 +168,32 @@ data class ThreadState(
     val updatedAt: String = "",
     val runMode: String? = null,
     val gateLog: List<String> = emptyList(),
+    /** #246 the flow's spec as keel names it (.keel/specs/x.md or docs/specs/x.md); null before the spec step */
+    val spec: String? = null,
 )
+
+/** #246 the flow's document as keel reads it (GET /api/threads/{tid}/document), wherever keel keeps it. */
+@Serializable
+data class FlowDocument(val path: String? = null, val kind: String? = null, val text: String? = null, val exists: Boolean = false)
+
+/**
+ * #246 where "Open the spec" opens a flow's spec: its file in the project folder ([SpecSource.File]), else, when keel
+ * keeps the project's files in its own storage (out of the editor's reach with keel in Docker), its text from keel
+ * ([SpecSource.Keel]); null: no spec yet.
+ */
+sealed interface SpecSource {
+    data class File(val rel: String) : SpecSource
+    data object Keel : SpecSource
+}
+
+fun specSource(title: String, threadSpec: String?, exists: (String) -> Boolean): SpecSource? {
+    val spec = threadSpec?.trim().orEmpty()
+    if (spec.isNotEmpty() && !spec.startsWith("/") && ".." !in spec.split("/") && exists(spec)) return SpecSource.File(spec)
+    val slug = title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+    val guess = if (slug.isNotEmpty()) ".keel/specs/$slug.md" else ""
+    if (guess.isNotEmpty() && exists(guess)) return SpecSource.File(guess)
+    return if (spec.isNotEmpty()) SpecSource.Keel else null
+}
 
 @Serializable
 data class WorkflowStep(val id: String, val kind: String = "", val name: String = "", val agent: String? = null, val phase: String? = null)
