@@ -4,7 +4,7 @@ Status: approved by goldfish review round 3 (Dash: STU-115, STU-116, STU-117); M
 Files in keel's data folder (not database rows) and the four phases are kept as written.
 
 Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engine callers through
-`layout.keel_file` / `layout.project_file`), 3a in 0.45.0 (PR #293), 3b in 0.45.1 (PR #301), 3c in 0.45.2 (PR #303), 3d in 0.45.3 (PR #306), 3e in 0.45.4 (PR #308), 3f in 0.45.5 (PR #310), 3g in 0.45.6 (PR #312). Phase 3 comes in several PRs:
+`layout.keel_file` / `layout.project_file`), 3a in 0.45.0 (PR #293), 3b in 0.45.1 (PR #301), 3c in 0.45.2 (PR #303), 3d in 0.45.3 (PR #306), 3e in 0.45.4 (PR #308), 3f in 0.45.5 (PR #310), 3g in 0.45.6 (PR #312), 3h in 0.45.7 (PR #314). Phase 3 comes in several PRs:
 - 3a (engine): the rule guard sees a store's `private/` config and rules as `.keel/`'s (`layout.logical_of`), cited
   `.keel/…` files are found in the store (citations, knowledge `on_disk`, fake model), and a write keel cannot place
   answers 409 with a hint (`projects.StoreUnavailable`).
@@ -40,8 +40,16 @@ Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engi
 - 3h (editors): VS Code and JetBrains "Open the spec" open the flow's spec file from the project folder (its `spec`
   path, else the old title guess), else its text from keel (`GET /api/threads/{tid}/document`) in a read-only tab:
   with keel in Docker the store is in keel's volume, out of the editor's reach.
-- Still open: code graph, VS Code / JetBrains readers, agents' prompts and the harness Read/Write/Edit tools
-  (`harness/tools.py`, `harness/context.py`), knowledge `Tree.disk`.
+- 3i (code graph): a store project's index lives in keel's own detached checkout `<worktrees>/<project>/_graph`
+  (`codegraph.graph_root`, `follow_head`): the scan indexes it, a sync first moves it to the project's HEAD, and the
+  agents' MCP server reads it; no `.codegraph` and no exclude line in the project. A flow worktree is indexed where it is.
+  Not measured yet on a large repo (CodeGraph is not installed on the build box); `git worktree list` shows `_graph`.
+  Review notes for later (Dash, #316): a scan and a sync can run at once on `_graph` (a per-project lock would close
+  it); a project that is a sub-folder of a git repo gets the whole repo in `_graph`; `codegraph_view.db_file` falls
+  back to `<root>/.codegraph`; one real CodeGraph run (a checkout whose `.git` is a file, a large repo) before the
+  phase 4 flip, with "graph off in store mode" as the fallback.
+- Still open in phase 3: knowledge `Tree.disk` (shorthand citations of keel's own files in a store project). Then
+  phase 4: the default flip, the migration, export, docs and the e2e journeys.
 When the build starts, the tasks below are tracked as an OpenSpec change `no-keel-folder`.
 
 ## Context
