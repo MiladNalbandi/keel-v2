@@ -212,6 +212,11 @@ def keeps(cwd: str) -> list[str]:
         docs = os.path.realpath(hit.store / "docs")
         if os.path.isdir(docs):
             out.append(docs)
+        # its flow worktrees are in keel's own folder (natively under ~/.keel2, which is read only): open this
+        # project's worktrees folder, never another project's
+        wt = os.path.realpath(hit.worktrees)
+        if os.path.isdir(wt) and wt not in out:
+            out.append(wt)
     return out
 
 

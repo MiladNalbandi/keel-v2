@@ -4,7 +4,7 @@ Status: approved by goldfish review round 3 (Dash: STU-115, STU-116, STU-117); M
 Files in keel's data folder (not database rows) and the four phases are kept as written.
 
 Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engine callers through
-`layout.keel_file` / `layout.project_file`), 3a in 0.45.0 (PR #293), 3b in 0.45.1 (PR #301), 3c in 0.45.2 (PR #303). Phase 3 comes in several PRs:
+`layout.keel_file` / `layout.project_file`), 3a in 0.45.0 (PR #293), 3b in 0.45.1 (PR #301), 3c in 0.45.2 (PR #303), 3d in 0.45.3 (PR #306). Phase 3 comes in several PRs:
 - 3a (engine): the rule guard sees a store's `private/` config and rules as `.keel/`'s (`layout.logical_of`), cited
   `.keel/…` files are found in the store (citations, knowledge `on_disk`, fake model), and a write keel cannot place
   answers 409 with a hint (`projects.StoreUnavailable`).
@@ -21,8 +21,11 @@ Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engi
   `ProjectService.worktreesBase` / `worktreesHome`), with no exclude line and no seeding or copying back of keel's files
   (every worktree reads the store). `FlowService`, `bug.own_worktree` and `container.worktree_fit` (which accepts a
   mount of the project's worktrees folder or of `KEEL_WORKTREES`) follow it.
-- Still open: the `keel2` mount of the worktrees folder (`KEEL_HOST_WORKTREES`, same path in the container) and
-  `KEEL_WORKTREES` for test commands, code graph, VS Code / JetBrains readers, agents' prompts and the harness Read/Write/Edit tools
+- 3e (keel2): `keel2 start` makes `~/.keel2/<KEEL_NAME>/worktrees`, mounts it at the same path in the container and
+  sets `KEEL_WORKTREES` (natively too); test commands inherit it, so a compose file can mount `${KEEL_WORKTREES}`. The
+  native sandbox opens a store project's own worktrees folder again (it is inside `~/.keel2`, which is read only).
+  `KEEL_HOST_WORKTREES` is not needed: the folder has the same path on both sides.
+- Still open: code graph, VS Code / JetBrains readers, agents' prompts and the harness Read/Write/Edit tools
   (`harness/tools.py`, `harness/context.py`), knowledge `Tree.disk`.
 When the build starts, the tasks below are tracked as an OpenSpec change `no-keel-folder`.
 
