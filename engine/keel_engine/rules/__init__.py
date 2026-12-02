@@ -473,7 +473,7 @@ def _rel(path: str, root: str | None = None) -> str:
 def classify(cfg: dict | None, path: str) -> str:
     """Which bucket a repo-relative file belongs to (keel v1 guards.classify)."""
     cfg = cfg if cfg and "guards" in cfg else make_config(cfg)
-    rel = _rel(path, cfg.get("root"))
+    rel = _rel(path, cfg.get("root") or cfg.get("_root"))   # #246: load_config sets _root
 
     def in_dir(d: str | None) -> bool:
         if not d:
@@ -625,7 +625,7 @@ def check_edit(phase: str, path: str, cfg: dict | None = None, *, exists: bool =
         # 0.18.64 (security audit F2, F3) .git/config, .git/hooks ...: see GIT_SETTINGS_WHY
         return Verdict(False, "git-internals", f"{_rel(path, cfg.get('root'))} is inside .git: {GIT_SETTINGS_WHY}")
     bucket = classify(cfg, path)
-    rel = _rel(path, cfg.get("root"))
+    rel = _rel(path, cfg.get("root") or cfg.get("_root"))   # #246: load_config sets _root
     env_file = str(cfg.get("setup", {}).get("env_file") or ".env.local").removeprefix("./")
     if bucket == "protected-env" and rel == env_file and phase == "setup":
         return Verdict(True, bucket, note="setup may write the env file")
@@ -673,7 +673,7 @@ def check_read(path: str, cfg: dict | None = None, *, full: str | Path | None = 
     if keel_key_file(path) or keel_key_file(full):
         return Verdict(False, "keel-keys", "This is one of keel's own keys: agents never read it.")
     bucket = classify(cfg, path)
-    rel = _rel(path, cfg.get("root"))
+    rel = _rel(path, cfg.get("root") or cfg.get("_root"))   # #246: load_config sets _root
     if bucket == "protected-env":
         return Verdict(False, bucket, f"Reading {rel} is blocked so secrets stay out of the conversation.")
     if safety_only(cfg):

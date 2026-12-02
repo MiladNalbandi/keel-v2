@@ -8,7 +8,7 @@ import time
 import uuid
 
 from . import agent_knowledge, blockers as push_gates, clarify, session_steps, flow_actions, guard_ctx, markers, memory as memory_mod, other_projects, prompts, rules_loop, security_actions, spec_check, stacks, test_scope, tools as tool_runner
-from .. import addons, agent_names, extensions, models, rules
+from .. import addons, agent_names, extensions, layout, models, rules
 from ..flowdoctor import repair as doctor
 from ..models import catalog
 from ..models import connection as conn_mod
@@ -279,7 +279,7 @@ class AgentMixin:
         started_from = (state.get("data") or {}).get("spec")
         if phase == "spec" and started_from and started_from == state.get("spec") and not state.get("feedback"):
             # 0.17.3 started from a spec (the Wiki): the agents change that file instead of writing another one
-            prompt += (f"\nThis flow starts from the spec {started_from}: change that file (keep its criteria ids and words), "
+            prompt += (f"\nThis flow starts from the spec {layout.agent_path(root, started_from)}: change that file (keep its criteria ids and words), "
                        "do not write a new spec file.")
         others_note = other_projects.prompt_note(toolbox.others)
         if others_note:

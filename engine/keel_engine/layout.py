@@ -253,3 +253,16 @@ def logical_of(path: str | Path) -> str | None:
         return None
     logical = "/".join((".keel", *parts[2:]))
     return logical if store_part(logical) == parts[1] else None     # docs/config.yml is no keel file
+
+
+def agent_path(root: str | Path, rel: str) -> str:
+    """How a prompt names a keel path to an agent: `rel` as it is (legacy, export, and every non-.keel path), the real
+    path in keel's storage for a store project's .keel/… file or folder (#246): a CLI agent's own file tools work on
+    the disk, so `.keel/specs` would land in the project."""
+    r = str(rel).replace("\\", "/").rstrip("/")
+    if not r.startswith(".keel/"):
+        return str(rel)
+    f = project_file_or_none(root, r)
+    if f is None or f == Path(root) / r:
+        return str(rel)
+    return str(f)
