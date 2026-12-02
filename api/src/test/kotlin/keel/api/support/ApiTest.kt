@@ -25,6 +25,12 @@ abstract class ApiTest {
     @Autowired lateinit var mvc: MockMvc
     @Autowired lateinit var mapper: ObjectMapper
     @Autowired lateinit var wac: org.springframework.web.context.WebApplicationContext
+
+    /** #246 Layout.storeLookup is one static hook; with several cached test contexts it must ask this test's database. */
+    @org.junit.jupiter.api.BeforeEach
+    fun installStoreLookup() {
+        wac.getBean(keel.api.projects.ProjectService::class.java).installStoreLookup()
+    }
     @Autowired lateinit var filters: List<jakarta.servlet.Filter>
 
     /** v0.18.1 the same app with no credential at all: a caller that never signed in (auth/LocalAuth). */

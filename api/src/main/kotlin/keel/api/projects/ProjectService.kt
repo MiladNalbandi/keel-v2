@@ -100,7 +100,11 @@ class ProjectService(
     }
 
     init {
-        // #246 every Layout.keelFile(root, …) asks this: the store of the project whose folder holds `root`
+        installStoreLookup()
+    }
+
+    /** #246 every Layout.keelFile(root, …) asks this service: the store of the project whose folder holds `root`. */
+    fun installStoreLookup() {
         Layout.storeLookup = { root -> storeOfRoot(root) }
     }
 
