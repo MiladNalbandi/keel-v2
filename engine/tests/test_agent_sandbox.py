@@ -502,3 +502,54 @@ def test_keeps_makes_a_missing_docs_folder_before_it_opens_it(shop_store):
     _sh.rmtree(store / "docs")
     assert agent_sandbox.keeps(str(root)) == [_real(root), _real(store / "docs")]
     assert (store / "docs").is_dir()
+
+
+def test_a_store_projects_worktrees_folder_stays_open_even_inside_keel2s_read_only_folder(native, tmp_path, monkeypatch):
+    """Natively keel2 puts a store project's worktrees in ~/.keel2/<name>/worktrees, and ~/.keel2 is read only."""
+    from keel_engine import projects
+
+    home = native / "worktrees"
+    monkeypatch.setenv("KEEL_WORKTREES", str(home))
+    root = tmp_path / "shop"
+    root.mkdir()
+    projects.forget()
+    projects._rows.clear()
+    projects.load([{"id": "shop", "root": str(root), "storage": "store"},
+                   {"id": "blog", "root": str(tmp_path / "blog"), "storage": "store"}])
+    try:
+        wt = home / "shop" / "flow-1"
+        wt.mkdir(parents=True)
+        (home / "blog").mkdir()
+        keep = agent_sandbox.keeps(str(wt))
+        assert _real(home / "shop") in keep and _real(home / "blog") not in keep
+        monkeypatch.setitem(agent_sandbox._found, "backend", "bwrap")
+        argv = agent_sandbox.wrap(["/bin/sh", "-c", "make"], str(wt))
+        ro = argv.index("--ro-bind")
+        assert _keep_bind(argv, _real(home / "shop")) > ro             # opened again after keel2's folder went read only
+        monkeypatch.setitem(agent_sandbox._found, "backend", "sandbox-exec")
+        prof = agent_sandbox.wrap(["/bin/sh", "-c", "make"], str(wt))[2]
+        assert prof.index("(deny file-write* (subpath") < prof.index(f'(allow file-read* file-write* (subpath "{_real(home / "shop")}"))')
+    finally:
+        projects.forget()
+        projects._rows.clear()
+
+
+def test_for_real_an_agent_can_write_in_a_store_projects_worktree_under_keel2(native, tmp_path, monkeypatch):
+    _need_backend()
+    from keel_engine import projects
+
+    home = native / "worktrees"
+    monkeypatch.setenv("KEEL_WORKTREES", str(home))
+    root = tmp_path / "shop"
+    root.mkdir()
+    projects.forget()
+    projects._rows.clear()
+    projects.load([{"id": "shop", "root": str(root), "storage": "store"}])
+    try:
+        wt = home / "shop" / "flow-1"
+        wt.mkdir(parents=True)
+        code, out = testcmd.run(str(wt), "echo built > out.txt && cat out.txt", 60)
+        assert code == 0 and (wt / "out.txt").read_text().strip() == "built"
+    finally:
+        projects.forget()
+        projects._rows.clear()

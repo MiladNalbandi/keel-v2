@@ -131,6 +131,12 @@ KEEL2_GCLOUD=0 "$KEEL2" start "$WORK/project" > "$WORK/out" 2>&1 || true
 check "start with KEEL2_GCLOUD=0: not mounted" bash -c "! grep '^docker run ' '$WORK/log' | tail -1 | grep -q gcloud-host"
 rm -rf "$HOME/.config/gcloud"
 
+echo "keel2 start: keel's worktrees folder (#246)"
+reset
+"$KEEL2" start "$WORK/project" > "$WORK/out" 2>&1 || true
+check "start: keel's worktrees folder is mounted at the same path" ran_with "-v $KEEL2_HOME/$KEEL_NAME/worktrees:$KEEL2_HOME/$KEEL_NAME/worktrees -e KEEL_WORKTREES=$KEEL2_HOME/$KEEL_NAME/worktrees"
+check "start: and made on this computer" test -d "$KEEL2_HOME/$KEEL_NAME/worktrees"
+
 echo "keel2 status"
 reset
 "$KEEL2" start --core "$WORK/project" > /dev/null 2>&1 || true
