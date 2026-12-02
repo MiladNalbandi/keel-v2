@@ -84,15 +84,16 @@ lock_data() {
       projects)
         # #246 each project's store: the agents' user passes through it, reads and writes its docs/ (setgid: new files
         # keep keel's group), never its private/ (config, rules, state). keel sets the same when it makes a store.
-        chmod 0710 "$f"
+        chmod 0710 "$f" 2> /dev/null || true
         local p
         for p in "$f"/*; do
           [ -d "$p" ] && [ ! -L "$p" ] || continue
-          chmod 0710 "$p"
-          [ -d "$p/private" ] && [ ! -L "$p/private" ] && chmod -R go-rwx "$p/private" 2> /dev/null
+          # `|| true` everywhere: this runs under set -e, and a file the agents' user made in docs/ makes chmod fail
+          chmod 0710 "$p" 2> /dev/null || true
+          if [ -d "$p/private" ] && [ ! -L "$p/private" ]; then chmod -R go-rwx "$p/private" 2> /dev/null || true; fi
           if [ -d "$p/docs" ] && [ ! -L "$p/docs" ]; then
-            chmod -R g+rwX,o-rwx "$p/docs" 2> /dev/null
-            find "$p/docs" -type d -exec chmod g+s {} + 2> /dev/null
+            chmod -R g+rwX,o-rwx "$p/docs" 2> /dev/null || true
+            find "$p/docs" -type d -exec chmod g+s {} + 2> /dev/null || true
           fi
         done
         true ;;

@@ -468,3 +468,37 @@ def test_a_store_is_made_with_its_modes(shop_store):
     assert oct(os.stat(store / "docs").st_mode & 0o7777) == "0o2770"
     assert oct(os.stat(store / "private").st_mode & 0o7777) == "0o700"
     assert oct(os.stat(store.parent).st_mode & 0o7777) == "0o710"
+
+
+def test_for_real_a_store_projects_docs_are_open_and_its_private_part_and_other_stores_are_not(shop_store):
+    _need_backend()
+    root, store, other = shop_store
+    (store / "docs" / "specs").mkdir(parents=True, exist_ok=True)
+    (store / "docs" / "specs" / "a.md").write_text("the spec\n")
+    (store / "private" / "config.yml").write_text("the-private-config\n")
+    (other / "docs" / "b.md").write_text("the-other-projects-doc\n")
+    code, out = testcmd.run(str(root), f"cat '{store}/docs/specs/a.md'; echo note > '{store}/docs/specs/new.md'; "
+                                       f"cat '{store}/private/config.yml'; cat '{other}/docs/b.md'; echo done", 60)
+    assert "the spec" in out and "done" in out
+    assert (store / "docs" / "specs" / "new.md").read_text().strip() == "note"
+    assert "the-private-config" not in out and "the-other-projects-doc" not in out
+
+
+def test_for_real_a_fresh_store_project_without_docs_still_runs_commands(shop_store):
+    _need_backend()
+    root, store, _ = shop_store
+    import shutil as _sh
+
+    _sh.rmtree(store / "docs")
+    code, out = testcmd.run(str(root), "echo works", 60)
+    assert code == 0 and "works" in out
+    assert (store / "docs").is_dir()
+
+
+def test_keeps_makes_a_missing_docs_folder_before_it_opens_it(shop_store):
+    root, store, _ = shop_store
+    import shutil as _sh
+
+    _sh.rmtree(store / "docs")
+    assert agent_sandbox.keeps(str(root)) == [_real(root), _real(store / "docs")]
+    assert (store / "docs").is_dir()
