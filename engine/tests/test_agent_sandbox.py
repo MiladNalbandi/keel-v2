@@ -416,3 +416,55 @@ def test_for_real_keels_folders_cannot_be_renamed_into_view_or_keels_programs_ch
         assert not (copied / "data" / "keel.db").exists()
     code, out = testcmd.run(str(tmp_path), f"cat '{native / 'run' / 'token'}' '{tmp_path / 'copied' / 'run' / 'token'}'", 60)
     assert "the-internal-token" not in out
+
+
+# ------------------------------------------------------------------ #246 a store project's docs/ stay open
+
+
+@pytest.fixture
+def shop_store(native, tmp_path, monkeypatch):
+    from keel_engine import projects
+
+    monkeypatch.setenv("KEEL_WORKTREES", str(tmp_path / "wt-home"))
+    root = tmp_path / "shop"
+    root.mkdir()
+    other = tmp_path / "blog"
+    other.mkdir()
+    projects.forget()
+    projects._rows.clear()
+    projects.load([{"id": "shop", "root": str(root), "storage": "store"},
+                   {"id": "blog", "root": str(other), "storage": "store"}])
+    for pid in ("shop", "blog"):
+        projects.ensure_store(projects.by_id(pid))
+    yield root, projects.store_dir("shop"), projects.store_dir("blog")
+    projects.forget()
+    projects._rows.clear()
+
+
+def test_a_store_projects_docs_stay_open_but_not_its_private_part_or_another_store(shop_store, monkeypatch):
+    root, store, other = shop_store
+    monkeypatch.setitem(agent_sandbox._found, "backend", "bwrap")
+    argv = agent_sandbox.wrap(["/bin/sh", "-c", "cat spec"], str(root))
+    assert _keep_bind(argv, _real(store / "docs")) > 0
+    assert _keep_bind(argv, _real(store / "private")) == -1 and _keep_bind(argv, _real(store)) == -1
+    assert _keep_bind(argv, _real(other / "docs")) == -1
+    monkeypatch.setitem(agent_sandbox._found, "backend", "sandbox-exec")
+    prof = agent_sandbox.wrap(["/bin/sh", "-c", "cat spec"], str(root))[2]
+    deny = prof.index("(deny file-read* file-write*")
+    assert deny < prof.index(f'(allow file-read* file-write* (subpath "{_real(store / "docs")}"))')
+    assert _real(store / "private") not in prof.split("(allow", 1)[-1]
+    assert f'(subpath "{_real(other / "docs")}")' not in prof
+
+
+def test_a_legacy_project_opens_nothing_in_keels_storage(native, tmp_path, monkeypatch):
+    root = tmp_path / "plain"
+    root.mkdir()
+    assert agent_sandbox.keeps(str(root)) == [_real(root)]
+
+
+def test_a_store_is_made_with_its_modes(shop_store):
+    _, store, _ = shop_store
+    assert oct(os.stat(store).st_mode & 0o7777) == "0o710"
+    assert oct(os.stat(store / "docs").st_mode & 0o7777) == "0o2770"
+    assert oct(os.stat(store / "private").st_mode & 0o7777) == "0o700"
+    assert oct(os.stat(store.parent).st_mode & 0o7777) == "0o710"
