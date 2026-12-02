@@ -104,15 +104,18 @@ class ProjectService(
         Layout.storeLookup = { root -> storeOfRoot(root) }
     }
 
-    /** #246 the store of the project whose folder is [root] or holds it (the longest such folder); null for none. */
+    /**
+     * #246 the store of the project whose folder is [root] or holds it: the nearest such project of any mode (as the
+     * engine's projects.of), and its store only when that project is `store`; null otherwise. A database error is not
+     * read as "legacy" (that would put a store project's files into its folder): it fails the call.
+     */
     fun storeOfRoot(root: Path): Path? {
         val p = root.toAbsolutePath().normalize()
-        val rows = runCatching {
-            jdbc.query("SELECT id, root, storage FROM projects WHERE storage = ?", { rs, _ ->
-                Triple(rs.getString(1), Paths.get(rs.getString(2)).toAbsolutePath().normalize(), rs.getString(3)) }, STORE)
-        }.getOrDefault(emptyList())
+        val rows = jdbc.query("SELECT id, root, storage FROM projects") { rs, _ ->
+            Triple(rs.getString(1), Paths.get(rs.getString(2)).toAbsolutePath().normalize(), rs.getString(3)?.trim())
+        }
         val hit = rows.filter { p.startsWith(it.second) }.maxByOrNull { it.second.nameCount } ?: return null
-        return storeOf(hit.first, STORE)
+        return if (hit.third == STORE) storeOf(hit.first, STORE) else null
     }
 
     private val log = LoggerFactory.getLogger(javaClass)

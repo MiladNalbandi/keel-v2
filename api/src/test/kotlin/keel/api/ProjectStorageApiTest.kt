@@ -74,4 +74,20 @@ class ProjectStorageApiTest : ApiTest() {
         assertThat(service.storeOfRoot(root)).isNull()
         assertThat(service.configured(root)).isFalse()
     }
+
+    @Test
+    fun `a legacy project inside a store project's folder keeps its own files`() {
+        val (outer, root) = newProject("storage-outer")
+        service.setStorage(outer, "store")
+        val innerRoot = root.resolve("inner")
+        Files.createDirectories(innerRoot)
+        git(innerRoot, "init", "-q", "-b", "main")
+        Files.writeString(innerRoot.resolve("README.md"), "# inner\n")
+        git(innerRoot, "add", "-A")
+        git(innerRoot, "commit", "-q", "-m", "first commit")
+        val inner = post("/api/projects", mapOf("root" to innerRoot.toString())).json()["id"].asText()
+        assertThat(service.storageOf(inner)).isEqualTo("legacy")
+        assertThat(service.storeOfRoot(innerRoot.resolve("src"))).isNull()          // the nearest project wins, as in the engine
+        assertThat(service.storeOfRoot(root.resolve("src"))).isEqualTo(service.storeOf(outer))
+    }
 }
