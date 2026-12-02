@@ -165,7 +165,7 @@ def task_prompt(*, agent: str, phase: str, step_name: str, title: str, root: str
             lines.append("At the end of a flow: update only the knowledge sections this branch changes (see git diff "
                          "against the base branch), and only with facts from this branch. Keep each section short.")
     if spec:
-        lines.append(f"Spec: {spec}")
+        lines.append(f"Spec: {layout.agent_path(root, spec)}")
     if acs:
         lines.append("Acceptance criteria:")
         lines += [f"- {a['id']} [{a.get('layer', 'API')}] {a.get('title', '')} ({a.get('status', 'todo')})" for a in acs]
@@ -202,7 +202,7 @@ def task_prompt(*, agent: str, phase: str, step_name: str, title: str, root: str
                      "test for it and proves it by the existing tests passing before and after. Never ask for a test that "
                      "reads the source code as text.")
         nnn = next_spec_number(root, lay.specs)
-        where = (f"Keep the spec in {spec} (patch it, do not start another file) with numbered criteria" if draft
+        where = (f"Keep the spec in {layout.agent_path(root, spec)} (patch it, do not start another file) with numbered criteria" if draft
                  else f"Write the spec under {layout.agent_path(root, lay.specs)}/ as {nnn}-<kebab-name>.md (its id {nnn}: the next free number there) "
                  f"with numbered criteria" if phase == "spec"
                  else "List the criteria in your answer (no spec file: a small change keeps them inline)")
@@ -300,7 +300,7 @@ def draft_block(root: str, spec: str) -> str:
     """0.18.64 a sent-back spec: patch the last draft (given whole up to DRAFT_MAX), never write it again from the
     request."""
     text = spec_check.read_spec(root, spec).strip()
-    head = (f"The spec {spec} exists from the last try and was sent back with the note below. Change that file to "
+    head = (f"The spec {layout.agent_path(root, spec)} exists from the last try and was sent back with the note below. Change that file to "
             "answer the note: patch it, do not write it again from the request. Keep every section, criterion (its id "
             "and words), risk, edge case, decision and out-of-scope item it has; change only what the note names. Read "
             "only what the note needs; do not explore the project again.")

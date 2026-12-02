@@ -63,3 +63,53 @@ def test_the_hook_refuses_a_write_into_the_projects_keel_folder_and_names_the_st
     assert why and str(st / "docs" / "specs" / "a.md") in why
     assert hook.decide("Write", {"file_path": str(st / "docs" / "specs" / "a.md"), "content": "x"},
                        json.loads(open(ctx).read())) is None
+
+
+def _decide(tmp_path, root, phase, tool, path):
+    import json
+
+    ctx = ctx_file(tmp_path, root, phase)
+    return hook.decide(tool, {"file_path": str(path), "content": "x"}, json.loads(open(ctx).read()))
+
+
+@pytest.mark.parametrize("phase", ["spec", "implement", "setup"])
+@pytest.mark.parametrize("name", ["private/config.yml", "private/rules/x.yaml", "private/stacks/a.yml"])
+def test_a_write_to_a_stores_config_rules_or_stacks_is_refused_by_its_real_path(tmp_path, phase, name):
+    root, st = store(tmp_path)
+    assert _decide(tmp_path, root, phase, "Write", st / name)
+
+
+@pytest.mark.parametrize("name", [".keel/config.yml", ".keel/rules/x.yaml"])
+def test_a_write_to_a_store_projects_keel_rule_file_is_refused_without_a_path_to_use(tmp_path, name):
+    root, st = store(tmp_path)
+    why = _decide(tmp_path, root, "spec", "Write", root / name)
+    assert why and "never change" in why and str(st) not in why
+
+
+def test_a_legacy_project_keel_writes_are_judged_as_before(tmp_path):
+    root, _ = store(tmp_path, mode="legacy")
+    assert _decide(tmp_path, root, "spec", "Write", root / ".keel" / "specs" / "a.md") is None
+    assert _decide(tmp_path, root, "spec", "Write", root / ".keel" / "config.yml")
+
+
+def test_a_sent_back_spec_names_its_store_path(tmp_path):
+    root, st = store(tmp_path)
+    (st / "docs" / "specs").mkdir(parents=True)
+    (st / "docs" / "specs" / "001-cart.md").write_text("# Cart\n")
+    p = prompts.task_prompt(agent="explorer", phase="spec", step_name="spec", title="Cart", root=str(root), ac=None,
+                            acs=[], feedback="Add the empty cart case.", spec=".keel/specs/001-cart.md")
+    store_spec = str(st / "docs" / "specs" / "001-cart.md")
+    assert f"Spec: {store_spec}" in p and f"The spec {store_spec} exists" in p
+    assert ".keel/specs/001-cart.md" not in p
+
+
+def test_a_store_projects_knowledge_prompts_name_the_store_folder(tmp_path, monkeypatch):
+    from keel_engine.runtime import knowledge
+
+    root, st = store(tmp_path)
+    (st / "docs" / "knowledge").mkdir(parents=True)
+    (st / "docs" / "knowledge" / "stack.md").write_text("# stack\n")
+    monkeypatch.setattr(knowledge, "enabled", lambda r: True)
+    p = prompts.task_prompt(agent="librarian", phase="knowledge", step_name="knowledge", title="t", root=str(root),
+                            ac=None, acs=[], feedback=None, section="stack")
+    assert f"Rewrite {st / 'docs' / 'knowledge'}/stack.md" in p

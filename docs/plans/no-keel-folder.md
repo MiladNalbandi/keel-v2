@@ -31,7 +31,12 @@ Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engi
   not find a store file; prompts that tell agents to use shell on keel's files must name the tools or the absolute path.
 - 3g (prompts): a CLI agent works on the disk, so `layout.agent_path` gives the real store path, and the prompts that
   tell agents where to write or read keel's files (spec folder, knowledge folder) use it. The hook refuses a write into
-  `<project>/.keel/…` of a store project and names the real path instead (`hook._store_hint`).
+  `<project>/.keel/…` of a store project and names the real path instead (`hook._store_hint`); a store's config,
+  rules and stacks are refused by either path in every phase (setup too: keel writes them). The rules read
+  `cfg["_root"]`, so a store path is judged as its `.keel/…` name everywhere. Known limits: when keel cannot tell the
+  mode (api down) the hook judges as legacy, and `agent_path` gives the `.keel/…` text; static agent texts in
+  `content/agents/` (librarian, lens-reviewer, branch-reviewer, setup-doctor) still name `docs/knowledge/` or
+  `.keel/…` and are updated in phase 4 with the docs.
 - Still open: code graph, VS Code / JetBrains readers, agents' prompts and the harness Read/Write/Edit tools
   (`harness/tools.py`, `harness/context.py`), knowledge `Tree.disk`.
 When the build starts, the tasks below are tracked as an OpenSpec change `no-keel-folder`.
