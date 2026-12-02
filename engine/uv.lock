@@ -701,7 +701,7 @@ wheels = [
 
 [[package]]
 name = "keel-engine"
-version = "0.45.7"
+version = "0.45.8"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic", extra = ["vertex"] },
