@@ -170,6 +170,8 @@ export interface ThreadState {
   error?: string | null;
   updated_at?: string;
   run_mode?: string | null;
+  /** #246 the flow's spec as keel names it (.keel/specs/x.md or docs/specs/x.md); null before the spec step */
+  spec?: string | null;
 }
 
 export interface WorkflowStep {

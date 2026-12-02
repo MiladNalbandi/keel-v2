@@ -4,7 +4,7 @@ import * as vscode from "vscode";
 import { KeelError, say } from "../api/client";
 import type { EngineEvent, FlowView, ThreadState } from "../api/models";
 import type { KeelState } from "../core/state";
-import { openPath } from "../core/files";
+import { openPath, refUri } from "../core/files";
 import {
   activityOf,
   activityOfStep,
@@ -14,6 +14,7 @@ import {
 import { ktokens, usd } from "../logic/format";
 import { flowVm, lineVm } from "../logic/flowVm";
 import { buildAnswer, gateButtons } from "../logic/gate";
+import { type SpecSource, specSource } from "../logic/specSource";
 import type { FromFlow, ToFlow } from "./protocol";
 import { webviewHtml } from "./html";
 
@@ -59,7 +60,7 @@ export class FlowPanel implements vscode.Disposable {
   private ready = false;
   private queue: ToFlow[] = [];
   private reload: ReturnType<typeof setTimeout> | undefined;
-  private specRel: string | undefined;
+  private specAt: SpecSource;
 
   private constructor(
     private readonly state: KeelState,
@@ -140,7 +141,7 @@ export class FlowPanel implements vscode.Disposable {
         await openPath(this.state, m.path, m.line);
         break;
       case "openSpec":
-        if (this.specRel) await openPath(this.state, this.specRel, 1);
+        await this.openSpec();
         break;
       case "copyLog":
         await vscode.env.clipboard.writeText(m.text);
@@ -174,27 +175,39 @@ export class FlowPanel implements vscode.Disposable {
     this.view = v;
     this.panel.title = `◆ ${v.thread.title || "keel flow"}`;
     const row = this.state.runs.find((r) => r.thread_id === this.threadId);
-    this.specRel = this.specFile(v.thread.title ?? "");
+    const folder = this.state.folder;
+    this.specAt = specSource(v.thread.title ?? "", v.thread.spec, (rel) =>
+      folder ? existsSync(path.join(folder, rel)) : false,
+    );
     const vm = flowVm(v, {
       where: row?.where,
       branch: row?.branch ?? undefined,
       cost: row?.cost_usd,
-      spec: this.specRel,
+      spec: this.specAt ? ("file" in this.specAt ? this.specAt.file : v.thread.spec ?? "spec") : undefined,
     });
     if (vm) this.post({ type: "flow", flow: vm });
     if (!this.live.step && vm?.current) this.sendNow();
   }
 
-  /** `.keel/specs/<title as a slug>.md` when the project has it (the spec step writes it there). */
-  private specFile(title: string): string | undefined {
-    const folder = this.state.folder;
-    const slug = title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "");
-    if (!folder || !slug) return undefined;
-    const rel = `.keel/specs/${slug}.md`;
-    return existsSync(path.join(folder, rel)) ? rel : undefined;
+  /** The flow's spec: its file in the project folder, else (#246, keel keeps the project's files in its own storage)
+   *  its text from keel in a read-only Markdown tab. */
+  private async openSpec(): Promise<void> {
+    const at = this.specAt;
+    if (!at) return;
+    if ("file" in at) {
+      await openPath(this.state, at.file, 1);
+      return;
+    }
+    const doc = await this.state.call((api) => api.flowDocument(this.threadId), true);
+    if (!doc?.text) {
+      vscode.window.showWarningMessage("keel: the flow's spec is not written yet.");
+      return;
+    }
+    // read-only (keel-ref:): an untitled document could be saved into the project, which is what #246 avoids
+    const name = (doc.path ?? "spec.md").split("/").pop() || "spec.md";
+    const tab = await vscode.workspace.openTextDocument(refUri(`${name} (keel)`, this.threadId, doc.text));
+    await vscode.languages.setTextDocumentLanguage(tab, "markdown");
+    await vscode.window.showTextDocument(tab, { preview: true });
   }
 
   private reloadSoon(): void {

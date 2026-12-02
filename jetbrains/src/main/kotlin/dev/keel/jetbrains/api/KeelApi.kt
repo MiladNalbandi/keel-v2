@@ -83,6 +83,9 @@ class KeelApi(
 
     suspend fun flowOf(pid: String, tid: String): FlowView = call("GET", "/api/projects/${enc(pid)}/flows/${enc(tid)}")
 
+    /** #246 the flow's spec or clarify document as keel reads it, wherever keel keeps it. */
+    suspend fun flowDocument(tid: String): FlowDocument = call("GET", "/api/threads/${enc(tid)}/document")
+
     suspend fun history(tid: String): List<Checkpoint> = call("GET", "/api/threads/${enc(tid)}/history")
 
     suspend fun stop(tid: String): ThreadState = call("POST", "/api/threads/${enc(tid)}/stop", emptyMap<String, String>())
