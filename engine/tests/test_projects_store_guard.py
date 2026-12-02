@@ -101,7 +101,7 @@ def test_a_docs_name_in_private_or_a_private_name_in_docs_is_no_keel_file(tmp_pa
 def test_a_shorthand_citation_finds_a_store_projects_keel_doc(tmp_path):
     from keel_engine.runtime import knowledge
 
-    root, st, _ = (*store_project(tmp_path), None)
+    root, st = store_project(tmp_path)
     (st / "docs" / "knowledge").mkdir(parents=True)
     (st / "docs" / "knowledge" / "stack.md").write_text("# stack\nline\n")
     (st / "private").mkdir(parents=True, exist_ok=True)
@@ -110,3 +110,20 @@ def test_a_shorthand_citation_finds_a_store_projects_keel_doc(tmp_path):
     assert ".keel/knowledge/stack.md" in files.disk()
     assert not any("config.yml" in f for f in files.disk())               # never the store's private part
     assert knowledge.resolve(str(root), "stack.md", files)[0] == ".keel/knowledge/stack.md"
+
+
+def test_shorthand_citations_never_list_another_store_or_change_a_legacy_project(tmp_path):
+    from keel_engine.runtime import knowledge
+
+    root, st = store_project(tmp_path)
+    other = tmp_path / "blog"
+    other.mkdir()
+    projects.load([{"id": "shop", "root": str(root), "storage": "store"},
+                   {"id": "blog", "root": str(other), "storage": "store"}])
+    (projects.store_dir("blog") / "docs" / "knowledge").mkdir(parents=True)
+    (projects.store_dir("blog") / "docs" / "knowledge" / "theirs.md").write_text("x\n")
+    assert not any("theirs.md" in f for f in knowledge.Files(str(root), []).disk())
+    plain = tmp_path / "plain"
+    (plain / "src").mkdir(parents=True)
+    (plain / "src" / "a.py").write_text("x = 1\n")
+    assert knowledge.Files(str(plain), []).disk() == ["src/a.py"]

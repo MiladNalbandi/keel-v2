@@ -50,6 +50,8 @@ Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engi
   phase 4 flip, with "graph off in store mode" as the fallback.
 - 3j (citations): a shorthand citation (`stack.md:3`) of a store project also finds keel's own docs in the store
   (`knowledge.Files.disk` lists `<store>/docs` as `.keel/…`), never its private part. Phase 3 is complete with this.
+  To test in phase 4 (Pixel, #318): a file link inside `docs/` is listed; reading it relies on the resolver refusing
+  links out of the store.
 - Next: phase 4: the default flip, the migration, export, docs and the e2e journeys.
 When the build starts, the tasks below are tracked as an OpenSpec change `no-keel-folder`.
 
