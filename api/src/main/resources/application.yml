@@ -40,6 +40,8 @@ keel:
   dev-origins: ${KEEL_DEV_ORIGINS:}
   name: ${KEEL_NAME:}
   host-workspace: ${KEEL_HOST_WORKSPACE:}
+  # #246 where a new project keeps keel's files: legacy (its own .keel/, as before) or store (keel's own storage)
+  storage-default: ${KEEL_STORAGE_DEFAULT:legacy}
   # 0.18.66 the daily check for a newer release (updates/ReleaseCheck): the repo keel is built from, or a whole link
   release-repo: ${KEEL_RELEASE_REPO:MiladNalbandi/keel-v2}
   release-check-url: ${KEEL_RELEASE_CHECK_URL:}

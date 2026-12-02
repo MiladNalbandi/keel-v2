@@ -263,7 +263,8 @@ class ProjectService(
         var n = 2
         while (find(id) != null) id = "$base-${n++}"
         val display = name?.takeIf { it.isNotBlank() } ?: root.fileName?.toString() ?: id
-        jdbc.update("INSERT INTO projects(id, name, root, created_at) VALUES (?, ?, ?, ?)", id, display, root.toString(), Time.now())
+        jdbc.update("INSERT INTO projects(id, name, root, created_at, storage) VALUES (?, ?, ?, ?, ?)", id, display, root.toString(),
+            Time.now(), firstStorage(root))
         return rememberHost(ProjectRow(id, display, root.toString())).also { if (scan) triggerScan(it) }
     }
 
@@ -323,6 +324,38 @@ class ProjectService(
         val storage = storageOf(row.id)
         return Project(row.id, row.name, row.root, branch(root), flow, phase, acs, waiting, running, flows, configured(root), host,
             storage, storeOf(row.id, storage)?.toString())
+    }
+
+    /**
+     * #246 the storage mode a project gets once, when keel first sees it (never guessed again): legacy when the folder
+     * has keel's files already (a .keel folder or link, or keel files in docs/: the repo layout), else the default for
+     * new projects (KEEL_STORAGE_DEFAULT, legacy until the default flips).
+     */
+    fun firstStorage(root: Path): String {
+        val keel = root.resolve(".keel")
+        if (Files.exists(keel, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return LEGACY
+        if (runCatching { Layout.resolve(root).name == "repo" }.getOrDefault(true)) return LEGACY
+        return props.storageDefault.trim().takeIf { it in STORAGE_MODES && it != EXPORT } ?: LEGACY
+    }
+
+    /** #246 at start: the mode of every project known before (storage NULL), once. */
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent::class)
+    fun fillStorageAtStart() {
+        runCatching { fillStorage() }
+            .onSuccess { if (it > 0) log.info("storage mode set for {} project(s) known before #246", it) }
+            .onFailure { log.warn("could not set the storage mode of older projects: {}", it.message) }
+    }
+
+    /** #246 projects known before this version (storage NULL) get their mode once, by the same rule. */
+    fun fillStorage(): Int {
+        val rows = jdbc.query("SELECT id, root FROM projects WHERE storage IS NULL") { rs, _ -> rs.getString(1) to rs.getString(2) }
+        var n = 0
+        for ((pid, rootText) in rows) {
+            val root = runCatching { Paths.get(rootText) }.getOrNull() ?: continue
+            if (!Files.isDirectory(root)) continue                // parked or not mounted: decided when it is back
+            n += jdbc.update("UPDATE projects SET storage = ? WHERE id = ? AND storage IS NULL", firstStorage(root), pid)
+        }
+        return n
     }
 
     /** #246 the project's storage mode as stored (a row that names none, or an unknown one, is legacy). */
