@@ -60,14 +60,59 @@ def run(root: str, *args: str, timeout: int = INDEX_TIMEOUT) -> subprocess.Compl
     return subprocess.run([exe, *args], cwd=root, capture_output=True, text=True, timeout=timeout, env=env())
 
 
+# ------------------------------------------------------------------ #246 a store project: keel's own checkout
+
+GRAPH = "_graph"
+
+
+def graph_root(root: str) -> str:
+    """The folder keel indexes for `root`. CodeGraph keeps its index inside the folder it indexes, so for a project
+    whose files keel keeps in its own storage (store mode, issue #246) keel never indexes the project folder: it keeps
+    one detached checkout of the project's HEAD in its worktrees folder (<worktrees>/<project>/_graph) and indexes that.
+    A flow worktree of such a project is keel's own folder already and is indexed where it is. Any other project:
+    `root` as before."""
+    try:
+        from keel_engine import projects
+
+        hit = projects.of(root)
+    except Exception:  # noqa: BLE001 - no answer: as before
+        return root
+    if hit is None or hit.mode != "store" or os.path.normpath(os.path.abspath(root)) != hit.root:
+        return root
+    return str(Path(hit.worktrees) / GRAPH)
+
+
+def follow_head(root: str) -> str | None:
+    """#246 make or move keel's `_graph` checkout to the project's HEAD (no change to the project's working tree;
+    git records the checkout under .git/worktrees, which the plan allows). The checkout's folder, or None when the
+    project is not a store project or git cannot."""
+    target = graph_root(root)
+    if target == root:
+        return None
+    head = git.git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+    sha = head.stdout.strip() if head.returncode == 0 else ""
+    if not sha:
+        return None
+    if not (Path(target) / ".git").exists():
+        Path(target).parent.mkdir(parents=True, exist_ok=True)
+        r = git.git(root, "worktree", "add", "-q", "--detach", target, sha)
+    else:
+        r = git.git(target, "checkout", "-q", "--force", "--detach", sha)
+    if r.returncode != 0:
+        log.info("code graph checkout %s could not follow %s: %s", target, root, (r.stderr or r.stdout).strip()[-300:])
+        return None
+    return target
+
+
 def has_index(root: str) -> bool:
-    return (Path(root) / DIR / "codegraph.db").is_file()
+    return (Path(graph_root(root)) / DIR / "codegraph.db").is_file()
 
 
 def status(root: str) -> dict:
     """`codegraph status --json`, plus `symbols` (everything but files and imports). {} when it cannot tell."""
     try:
-        r = run(root, "status", "--json", root, timeout=60)
+        g = graph_root(root)
+        r = run(g, "status", "--json", g, timeout=60)
         data = json.loads(r.stdout[r.stdout.find("{"):]) if "{" in r.stdout else {}
     except (OSError, subprocess.SubprocessError, ValueError):
         return {}
@@ -80,8 +125,9 @@ def status(root: str) -> dict:
 def sync(root: str) -> bool:
     if not binary() or not has_index(root):
         return False
+    g = follow_head(root) or graph_root(root)      # #246 a store project: its checkout follows HEAD first
     try:
-        return run(root, "sync", "-q", root, timeout=SYNC_TIMEOUT).returncode == 0
+        return run(g, "sync", "-q", g, timeout=SYNC_TIMEOUT).returncode == 0
     except (OSError, subprocess.SubprocessError) as exc:
         log.info("codegraph sync in %s failed: %s", root, exc)
         return False
@@ -126,7 +172,7 @@ def mcp_spec(root: str) -> dict | None:
     except Exception as exc:  # the engine DB is busy or gone: no graph this time, never a failed step
         log.info("code graph readiness unknown for %s: %s", root, exc)
         return None
-    return server_spec(root)
+    return server_spec(graph_root(root))
 
 
 # ------------------------------------------------------------------ the index, at a project scan (keel's runtime/scan.py)
@@ -156,7 +202,14 @@ def index(project: str, root: str, rebuild: bool = False) -> dict:
     if not binary():
         # keel's Docker image always has it; a native keel without npm and the keel app do not: that is no failure
         return {"ok": False, "error": NOT_INSTALLED}
-    git.exclude(root, [f"{DIR}/"], "keel v2 code graph index")
+    if graph_root(root) != root:
+        # #246 a store project: index keel's own checkout of HEAD, never the project folder (no exclude line either)
+        checkout = follow_head(root)
+        if checkout is None:
+            return {"ok": False, "error": "keel could not make its checkout of this project for the code graph."}
+        root = checkout
+    else:
+        git.exclude(root, [f"{DIR}/"], "keel v2 code graph index")
     index_dir = str((Path(root) / DIR).resolve())
 
     def attempt() -> subprocess.CompletedProcess:
