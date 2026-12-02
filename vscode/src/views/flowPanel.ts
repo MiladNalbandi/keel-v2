@@ -4,7 +4,7 @@ import * as vscode from "vscode";
 import { KeelError, say } from "../api/client";
 import type { EngineEvent, FlowView, ThreadState } from "../api/models";
 import type { KeelState } from "../core/state";
-import { openPath } from "../core/files";
+import { openPath, refUri } from "../core/files";
 import {
   activityOf,
   activityOfStep,
@@ -203,7 +203,10 @@ export class FlowPanel implements vscode.Disposable {
       vscode.window.showWarningMessage("keel: the flow's spec is not written yet.");
       return;
     }
-    const tab = await vscode.workspace.openTextDocument({ content: doc.text, language: "markdown" });
+    // read-only (keel-ref:): an untitled document could be saved into the project, which is what #246 avoids
+    const name = (doc.path ?? "spec.md").split("/").pop() || "spec.md";
+    const tab = await vscode.workspace.openTextDocument(refUri(`${name} (keel)`, this.threadId, doc.text));
+    await vscode.languages.setTextDocumentLanguage(tab, "markdown");
     await vscode.window.showTextDocument(tab, { preview: true });
   }
 

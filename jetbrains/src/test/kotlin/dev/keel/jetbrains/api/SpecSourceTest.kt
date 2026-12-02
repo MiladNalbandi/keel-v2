@@ -32,5 +32,7 @@ class SpecSourceTest {
     fun `a path outside the project is never opened as a file`() {
         assertEquals(SpecSource.Keel, specSource("x", "../secret.md", has("../secret.md")))
         assertEquals(SpecSource.Keel, specSource("x", "/etc/passwd", has("/etc/passwd")))
+        assertEquals(SpecSource.Keel, specSource("x", "C:\\secret.md", has("C:\\secret.md")))
+        assertEquals(SpecSource.Keel, specSource("x", "..\\secret.md", has("..\\secret.md")))
     }
 }

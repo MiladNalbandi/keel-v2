@@ -25,5 +25,7 @@ describe("specSource (#246)", () => {
   it("never opens a path outside the project", () => {
     expect(specSource("x", "../secret.md", has("../secret.md"))).toEqual({ keel: true });
     expect(specSource("x", "/etc/passwd", has("/etc/passwd"))).toEqual({ keel: true });
+    expect(specSource("x", "C:\\secret.md", has("C:\\secret.md"))).toEqual({ keel: true });
+    expect(specSource("x", "..\\secret.md", has("..\\secret.md"))).toEqual({ keel: true });
   });
 });

@@ -188,7 +188,8 @@ sealed interface SpecSource {
 
 fun specSource(title: String, threadSpec: String?, exists: (String) -> Boolean): SpecSource? {
     val spec = threadSpec?.trim().orEmpty()
-    if (spec.isNotEmpty() && !spec.startsWith("/") && ".." !in spec.split("/") && exists(spec)) return SpecSource.File(spec)
+    val inProject = !Regex("^([a-zA-Z]:|[\\\\/])").containsMatchIn(spec) && ".." !in spec.split('/', '\\')
+    if (spec.isNotEmpty() && inProject && exists(spec)) return SpecSource.File(spec)
     val slug = title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
     val guess = if (slug.isNotEmpty()) ".keel/specs/$slug.md" else ""
     if (guess.isNotEmpty() && exists(guess)) return SpecSource.File(guess)

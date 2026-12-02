@@ -16,13 +16,19 @@ export function slugOf(title: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+/** A relative path that stays in the project: not absolute (/x, C:\x, \\server), no `..` part (/ or \). */
+export function inProject(rel: string): boolean {
+  if (/^([a-zA-Z]:|[\\/])/.test(rel)) return false;
+  return !rel.split(/[\\/]/).includes("..");
+}
+
 export function specSource(
   title: string,
   threadSpec: string | null | undefined,
   exists: (rel: string) => boolean,
 ): SpecSource {
   const spec = (threadSpec ?? "").trim();
-  if (spec && !spec.startsWith("/") && !spec.split("/").includes("..") && exists(spec)) return { file: spec };
+  if (spec && inProject(spec) && exists(spec)) return { file: spec };
   const slug = slugOf(title);
   const guess = slug ? `.keel/specs/${slug}.md` : "";
   if (guess && exists(guess)) return { file: guess };
