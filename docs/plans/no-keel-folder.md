@@ -4,7 +4,7 @@ Status: approved by goldfish review round 3 (Dash: STU-115, STU-116, STU-117); M
 Files in keel's data folder (not database rows) and the four phases are kept as written.
 
 Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engine callers through
-`layout.keel_file` / `layout.project_file`), 3a in 0.45.0 (PR #293), 3b in 0.45.1 (PR #301), 3c in 0.45.2 (PR #303), 3d in 0.45.3 (PR #306). Phase 3 comes in several PRs:
+`layout.keel_file` / `layout.project_file`), 3a in 0.45.0 (PR #293), 3b in 0.45.1 (PR #301), 3c in 0.45.2 (PR #303), 3d in 0.45.3 (PR #306), 3e in 0.45.4 (PR #308). Phase 3 comes in several PRs:
 - 3a (engine): the rule guard sees a store's `private/` config and rules as `.keel/`'s (`layout.logical_of`), cited
   `.keel/…` files are found in the store (citations, knowledge `on_disk`, fake model), and a write keel cannot place
   answers 409 with a hint (`projects.StoreUnavailable`).
@@ -25,6 +25,10 @@ Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engi
   sets `KEEL_WORKTREES` (natively too); test commands inherit it, so a compose file can mount `${KEEL_WORKTREES}`. The
   native sandbox opens a store project's own worktrees folder again (it is inside `~/.keel2`, which is read only).
   `KEEL_HOST_WORKTREES` is not needed: the folder has the same path on both sides.
+- 3f (agent tools): an agent's Read / Write / Edit (`ToolBox._resolve`) and the harness (`changed_since_read`, context
+  files) map `.keel/…` and the real path in the project's own store to the store, and the rules judge the `.keel/…`
+  name (another project's store stays outside). Open: a shell command naming `.keel/…` (`cat .keel/specs/x.md`) does
+  not find a store file; prompts that tell agents to use shell on keel's files must name the tools or the absolute path.
 - Still open: code graph, VS Code / JetBrains readers, agents' prompts and the harness Read/Write/Edit tools
   (`harness/tools.py`, `harness/context.py`), knowledge `Tree.disk`.
 When the build starts, the tasks below are tracked as an OpenSpec change `no-keel-folder`.

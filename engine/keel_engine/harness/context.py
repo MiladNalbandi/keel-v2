@@ -26,7 +26,8 @@ def _readable(box, rel: str) -> str | None:
     """A project file's text when the agent may read it, else None."""
     from .. import rules
 
-    full = Path(box.root) / rel
+    r = box._resolve(rel)                        # #246: a .keel/… file of a store project is in keel's storage
+    full = r[0] if r else Path(box.root) / rel
     if not full.is_file():
         return None
     if not rules.check_read(rel, box.cfg, full=full, ranged=True, phase=box.phase).ok:

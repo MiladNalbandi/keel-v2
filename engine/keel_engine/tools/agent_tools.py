@@ -235,13 +235,40 @@ class ToolBox:
         self.unlocks += [u for u in new if (u.get("path"), u.get("phase")) not in seen]
 
     def _resolve(self, path: str) -> tuple[Path, str] | None:
+        """(the real file, the path the rules judge). #246: a store project keeps keel's files in keel's storage; the
+        agent names them as .keel/… (or by their real path in this project's own store) and the rules see .keel/…"""
         p = Path(path)
+        kept = self._in_store(p)
+        if kept is not None:
+            return kept
         full = (p if p.is_absolute() else Path(self.root) / p).resolve()
         try:
             rel = full.relative_to(self.root).as_posix()
         except ValueError:
             return None
         return full, rel
+
+    def _in_store(self, p: Path) -> tuple[Path, str] | None:
+        from .. import layout, projects
+
+        try:
+            hit = projects.of(self.root)
+        except Exception:  # noqa: BLE001 - no answer: the project folder as before
+            return None
+        if hit is None or hit.mode != "store" or hit.store is None:
+            return None
+        if not p.is_absolute():
+            rel = p.as_posix().removeprefix("./")
+            if not rel.startswith(".keel/"):
+                return None
+            f = layout.project_file_or_none(self.root, rel)
+            return (f, rel) if f is not None else None
+        real = Path(os.path.realpath(p))
+        store = Path(os.path.realpath(hit.store))
+        if real != store and store not in real.parents:      # another project's store, or no store at all
+            return None
+        logical = layout.logical_of(real)
+        return (real, logical) if logical else None
 
     @property
     def loop(self) -> dict | None:
