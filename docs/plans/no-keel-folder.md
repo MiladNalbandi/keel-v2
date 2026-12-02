@@ -44,6 +44,10 @@ Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engi
   (`codegraph.graph_root`, `follow_head`): the scan indexes it, a sync first moves it to the project's HEAD, and the
   agents' MCP server reads it; no `.codegraph` and no exclude line in the project. A flow worktree is indexed where it is.
   Not measured yet on a large repo (CodeGraph is not installed on the build box); `git worktree list` shows `_graph`.
+  Review notes for later (Dash, #316): a scan and a sync can run at once on `_graph` (a per-project lock would close
+  it); a project that is a sub-folder of a git repo gets the whole repo in `_graph`; `codegraph_view.db_file` falls
+  back to `<root>/.codegraph`; one real CodeGraph run (a checkout whose `.git` is a file, a large repo) before the
+  phase 4 flip, with "graph off in store mode" as the fallback.
 - Still open in phase 3: knowledge `Tree.disk` (shorthand citations of keel's own files in a store project). Then
   phase 4: the default flip, the migration, export, docs and the e2e journeys.
 When the build starts, the tasks below are tracked as an OpenSpec change `no-keel-folder`.

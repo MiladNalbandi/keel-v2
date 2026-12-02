@@ -95,6 +95,7 @@ def follow_head(root: str) -> str | None:
         return None
     if not (Path(target) / ".git").exists():
         Path(target).parent.mkdir(parents=True, exist_ok=True)
+        git.git(root, "worktree", "prune")         # a _graph folder deleted by hand (or a wiped volume) stays registered
         r = git.git(root, "worktree", "add", "-q", "--detach", target, sha)
     else:
         r = git.git(target, "checkout", "-q", "--force", "--detach", sha)

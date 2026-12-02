@@ -70,3 +70,31 @@ def test_a_legacy_project_is_indexed_in_place_as_before(repo, tmp_path, monkeypa
     assert codegraph.graph_root(str(repo)) == str(repo)
     out = codegraph.index("demo", str(repo))
     assert out["ok"] and (Path(repo) / ".codegraph" / "codegraph.db").is_file()
+
+
+def test_a_deleted_checkout_is_made_again(client, store, tmp_path, monkeypatch):
+    import shutil
+
+    repo, graph = store
+    fake_codegraph(tmp_path, monkeypatch)
+    scan_and_wait(client, repo)
+    shutil.rmtree(graph)                                        # the worktrees folder wiped, git still knows it
+    assert codegraph.follow_head(str(repo)) == str(graph)
+    assert (graph / ".git").exists()
+
+
+def test_a_project_without_a_commit_gets_no_index_and_nothing_written(tmp_path, monkeypatch):
+    monkeypatch.setenv("KEEL_WORKTREES", str(tmp_path / "wt-home"))
+    root = tmp_path / "empty"
+    root.mkdir()
+    git(root, "init", "-q")
+    projects.forget()
+    projects._rows.clear()
+    projects.load([{"id": "empty", "root": str(root), "storage": "store"}])
+    try:
+        fake_codegraph(tmp_path, monkeypatch)
+        out = codegraph.index("empty", str(root))
+        assert not out["ok"] and not (root / ".codegraph").exists()
+    finally:
+        projects.forget()
+        projects._rows.clear()
