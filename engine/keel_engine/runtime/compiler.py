@@ -781,7 +781,7 @@ class Compiler(AgentMixin, FindingsMixin, CodeMixin, GateMixin):
         # (after a restart): then the call pauses on that target (_dispatch), it does not go back to the session
         return {**sw, "to": target} if target else None
 
-    def _dispatch(self, state: FlowState, step: Step, model: dict | None) -> tuple[dict, dict]:
+    def _dispatch(self, state: FlowState, step: Step, model: dict | None, agent_call: bool = False) -> tuple[dict, dict]:
         """#267 the one guard right before a model call of this flow (an agent call, a re-ask, the librarian repair,
         the ladder's investigator, a KeelBot fix): (the model, the keys this call gets). Raises NeedsSwitch (a flow on a
         connected session, and no person chose another connection for this step) or NotConnected (the connection is
@@ -791,6 +791,12 @@ class Compiler(AgentMixin, FindingsMixin, CodeMixin, GateMixin):
             return model, dict(self.ctx.keys)
         sw = self._switch_of(state, step)
         target = sw["to"] if (sw and conn_mod.is_session(conn)) else conn
+        if agent_call and conn_mod.is_session(target) and not sw:
+            # #322 an agent step of any flow on a connected session: a work order the session runs as a sub-agent
+            # (runtime/session_runner.py). Helper calls (a re-ask, a repair, KeelBot) still ask the person.
+            from .session_runner import model_for
+
+            return model_for(target, self.ctx.project_id or ""), {}
         if model is None or conn_mod.is_session(target):
             raise conn_mod.NeedsSwitch(f"{step.name} needs keel's own agent, and this flow runs on {conn_mod.label(conn)}.", conn)
         keys = dict(self.ctx.keys)

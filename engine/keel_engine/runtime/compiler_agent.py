@@ -86,7 +86,7 @@ class AgentMixin:
         phase = state["phase"]
         ac = _c._ac(state) if step.per_ac else None
         model, pinned_from = self._model_full(state, step, agent)
-        model, call_keys = self._dispatch(state, step, model)      # #267 before anything else of this call
+        model, call_keys = self._dispatch(state, step, model, agent_call=True)   # #267 before anything else of this call
         call_id = uuid.uuid4().hex
         # `root: item` (a parallel step): this agent works in its item's folder, read only (another project, e.g. one
         # repo of a product); otherwise in the thread's folder.

@@ -106,9 +106,10 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
     if (err || init.err) errRef.current?.scrollIntoView?.({ block: "start" });
   }, [err, init.err]);
   const dirtyRefused = !!err && /uncommitted changes/i.test(err.message);
-  // 0.29 Run with: keel's harness (API key) or the person's connected Claude Code / OpenCode session, for the harness
-  // flow and the build flows it stands in for (the MCP's keel_start_flow engine "session" does the same)
-  const sessionFit = wid === "harness" || (Object.prototype.hasOwnProperty.call(HARNESS_INTENTS, wid) && !!wfs?.some((w) => w.id === "harness"));
+  // 0.29 Run with: keel's own harness or the person's connected session (Claude Code, Copilot CLI, Codex, OpenCode).
+  // #322 every flow fits: each agent step is a work order the session runs as a sub-agent (the MCP's keel_start_flow
+  // engine "session" does the same)
+  const sessionFit = !!wid;
   const sessions = useSessions(sessionFit && p ? p : null);
   const connected = sessions.data?.connected ?? null;
   // #267 Run with: the ONE connection the flow runs on, for every flow. Each API connection that is set up (a provider,
@@ -214,7 +215,7 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
   useEffect(() => {
     if (follow && cap === capDefault) setCap(follow.cap);
   }, [follow?.cap]); // eslint-disable-line react-hooks/exhaustive-deps
-  const low = est && parseTokens(cap) > 0 && parseTokens(cap) < est.high;
+  const low = !bySession && est && parseTokens(cap) > 0 && parseTokens(cap) < est.high;
 
   // keel 0.18.12 the sizes: the flows from quick to feature that this project has, each with its estimate, and the one
   // that fits the words (the person still picks; a flow that is not a size, a review say, hides the row)
@@ -255,7 +256,7 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
     setErr(null);
     try {
       const capTokens = parseTokens(cap);
-      // 0.29 the connected session does the harness flow; a build flow runs as the harness flow with its intent
+      // #322 the connected session runs the flow asked for (the harness flow keeps its plan → approve → build)
       if (sessionMismatch) {
         setErr({ message: `The ${wid} workflow cannot run on a connected session.`, hint: "Pick another connection in Run with, or another workflow." });
         return;
@@ -266,10 +267,9 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
       }
       const session = bySession && pickedSession ? {
         runner: "session", session: pickedSession, session_client: pickedPresence?.client ?? connected?.client,
-        ...(wid !== "harness" ? { intent: HARNESS_INTENTS[wid], requested_workflow: wid } : {}),
       } : null;
       const state = await api.startFlow(p, {
-        workflow_id: session ? "harness" : wid, title: title.trim() || `${wid} · ${new Date().toLocaleDateString()}`,
+        workflow_id: wid, title: title.trim() || `${wid} · ${new Date().toLocaleDateString()}`,
         // the cap belongs to this flow only; project settings stay as they are
         ...(capTokens > 0 ? { cap_tokens: capTokens } : {}), on_cap: onCap,
         ...(allowFake ? { allow_fake: true } : {}), ...(allowDirty ? { allow_dirty: true } : {}),
@@ -371,9 +371,10 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
           </span>
         ) : bySession && pickedPresence ? (
           <span className="hint" data-testid="sf-session">
-            <b>{pickedPresence.client}</b> connected {sinceWords(pickedPresence.connected_since)} · {seenWords(pickedPresence)}. It does the harness
-            flow{wid !== "harness" ? ` for this ${wid}` : ""} (plan, you approve, build) with its own login and tools: no API tokens for
-            its steps. It runs its own tools, so keel checks the change after each step, runs the tests and makes the commits.
+            <b>{pickedPresence.client}</b> connected {sinceWords(pickedPresence.connected_since)} · {seenWords(pickedPresence)}. It runs
+            {wid === "harness" ? " the harness flow (plan, you approve, build)" : ` every agent step of this ${wid} flow, each as a sub-agent of its own,`} with
+            its own login and tools: no API tokens for its steps. It runs its own tools, so keel checks the change after each step, runs the
+            tests and makes the commits.
           </span>
         ) : pickedApi ? (
           <span className="hint" data-testid="sf-conn">
@@ -496,8 +497,8 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
       </div>}
       {bySession ? (
         <div className="wbar" role="note" data-testid="sf-session-note">
-          <span>The plan and the build are done by <b>{pickedPresence?.client ?? "the connected session"}</b>, your connected session. keel's own agents run only if you
-            choose “Run this step on keel's harness” for a step.</span>
+          <span>{wid === "harness" ? "The plan and the build are" : "Every agent step is"} done by <b>{pickedPresence?.client ?? "the connected session"}</b>, your
+            connected session{wid === "harness" ? "" : ", one sub-agent per keel agent"}. keel's own agents run only if you choose another connection for a step.</span>
         </div>
       ) : shown && (
         <div className={shown.provider === "fake" && !isDemo ? "wbar warn" : "wbar"} role="note">
@@ -509,7 +510,9 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
       )}
       <div className="est-box" aria-live="polite">
         <span className="lab">Before you start</span>
-        {estErr ? <span className="sub">No estimate: {estErr.message}{estErr.hint ? ` ${estErr.hint}` : ""}</span> : !est ? <span className="sub loading">Estimating…</span> : (
+        {bySession ? (
+          <span className="sub" data-testid="sf-est-session">No keel tokens: your connected session does the work on its own plan (its app counts what it uses).</span>
+        ) : estErr ? <span className="sub">No estimate: {estErr.message}{estErr.hint ? ` ${estErr.hint}` : ""}</span> : !est ? <span className="sub loading">Estimating…</span> : (
           <>
             <div className="est-big">
               <span className="num">{kfmt(est.tokens)}</span>

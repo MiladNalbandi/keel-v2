@@ -44,6 +44,16 @@ CLIENT_MAX = 80
 SESSION_AGENTS = ("harness-planner", "harness-builder")
 
 
+ACTIVE: "Hub | None" = None     # #322 the engine's hub (session_service.hub sets it): the session runner reaches it
+
+
+def active() -> "Hub":
+    global ACTIVE
+    if ACTIVE is None:
+        ACTIVE = Hub()
+    return ACTIVE
+
+
 def now() -> float:
     return time.time()
 
@@ -86,9 +96,25 @@ class Wait:
 
 
 @dataclass
+class Task:
+    """#322 one agent call of a flow that runs on a connected session (runtime/session_runner.py): its work order and
+    the future the session's report fills. Many may wait at once (a parallel step's agents): the session runs them as
+    sub-agents side by side. In memory only: after an engine restart the flow's step runs again and sends it again."""
+    id: str
+    tid: str
+    project: str
+    session: str
+    order: dict
+    since: float
+    fut: object = None              # asyncio.Future[dict] (the report)
+    claimed: str | None = None
+
+
+@dataclass
 class Hub:
     sessions: dict[str, Session] = field(default_factory=dict)
     waits: dict[str, Wait] = field(default_factory=dict)
+    tasks: dict[str, Task] = field(default_factory=dict)     # #322 order id -> an agent call waiting for its session
     todos: dict[str, dict] = field(default_factory=dict)     # thread -> {step, todos, at}: the live list of the step
     not_session: dict[str, str] = field(default_factory=dict)  # thread -> updated_at: a pause that is not a session's
 

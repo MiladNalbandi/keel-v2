@@ -29,6 +29,10 @@ def effective(model: dict | None) -> dict:
 
 
 def runner_for(model: dict) -> Runner:
+    if model.get("provider") == "session":
+        # #322 a flow on the person's connected session: the agent call is a work order for it (no API, no key)
+        from ..runtime.session_runner import SessionRunner
+        return SessionRunner(model)
     if model.get("provider") == "fake":
         from .fake import FakeRunner
         return FakeRunner()

@@ -7,7 +7,7 @@ POST).
     POST /sessions/{id}/next                 heartbeat + the next work order (or none)
     POST /sessions/flows/{tid}/plan          {session, plan, todos}
     POST /sessions/flows/{tid}/todo          {session, todos}
-    POST /sessions/flows/{tid}/done          {session, summary, status, todos}
+    POST /sessions/flows/{tid}/done          {session, summary, status, todos, order?}
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ class Report(BaseModel):
     summary: str | None = None
     status: str | None = None
     todos: list[Any] | None = None
+    order: str | None = None       # #322 the agent work order a done report answers (runtime/session_runner.py)
 
 
 def _engine(request: Request):
@@ -55,8 +56,8 @@ async def post_open(body: Open, request: Request):
 
 
 @router.post("/sessions/{sid}/next")
-async def post_next(sid: str, request: Request):
-    return await session_service.next_order(_engine(request), sid, request.headers.get(SECRET))
+async def post_next(sid: str, request: Request, again: bool = False):
+    return await session_service.next_order(_engine(request), sid, request.headers.get(SECRET), again)
 
 
 @router.post("/sessions/flows/{tid}/plan")
