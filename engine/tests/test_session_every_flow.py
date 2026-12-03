@@ -114,3 +114,23 @@ def test_a_gone_session_pauses_the_flow_on_its_connection(client, repo, no_model
     assert s["status"] == "waiting", s
     assert "not seen" in str(s["waiting"]) and s["usage"]["tokens_in"] == 0
     assert not sessions.active().tasks                                         # the orders are gone with it
+
+
+def test_a_flow_on_a_session_runs_the_real_tests_even_with_fake_project_models(monkeypatch):
+    """#326 a real run found every check "simulated" on a session flow: the project's models were all the fake one, so
+    keel simulated the test runs although a real model (the session) changed the files. A session flow checks for real;
+    a flow on the fake model still simulates, and the simulate_checks setting still wins."""
+    from keel_engine.runtime.state import ThreadContext
+
+    monkeypatch.delenv("KEEL_SIMULATE_CHECKS", raising=False)
+    monkeypatch.delenv("KEEL_FAKE", raising=False)
+    wf = two_reviewers()
+
+    def ctx(conn, settings=None):
+        return ThreadContext(thread_id="t", project_id="p", root="/tmp", workflow=wf, title="x", models=MODELS,
+                             settings=settings or {}, connection=conn)
+
+    session = {"kind": "session", "session": "s1", "client": "claude-code"}
+    assert ctx(session).simulate_checks is False
+    assert ctx({"kind": "api", "provider": "fake"}).simulate_checks is True
+    assert ctx(session, {"simulate_checks": True}).simulate_checks is True

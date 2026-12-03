@@ -144,6 +144,10 @@ class ThreadContext:
         v = self.settings.get("simulate_checks")
         if v is None:
             v = config.simulate_checks()
+        if v is None and str((self.connection or {}).get("kind") or "") == "session":
+            # #326 a flow on a connected session does real work (a real model edits the files): its tests run for real,
+            # even when the project's own models are all the fake one (the session flow never calls them)
+            return False
         return self.fake if v is None else bool(v)
 
     def add_unlocks(self, new: list[dict]) -> list[dict]:
