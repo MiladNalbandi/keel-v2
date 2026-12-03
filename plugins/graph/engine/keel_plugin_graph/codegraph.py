@@ -77,7 +77,7 @@ def graph_root(root: str) -> str:
         hit = projects.of(root)
     except Exception:  # noqa: BLE001 - no answer: as before
         return root
-    if hit is None or hit.mode != "store" or os.path.normpath(os.path.abspath(root)) != hit.root:
+    if hit is None or not projects.stored(hit.mode) or os.path.normpath(os.path.abspath(root)) != hit.root:
         return root
     return str(Path(hit.worktrees) / GRAPH)
 

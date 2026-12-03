@@ -17,12 +17,13 @@ def git(repo, *args):
                           text=True)
 
 
-@pytest.fixture
-def store(repo, tmp_path, monkeypatch):
+@pytest.fixture(params=["store", "export"])
+def store(repo, tmp_path, monkeypatch, request):
+    """A store project, and (#246 phase 4d) an export one: only its config and rules are in the project."""
     monkeypatch.setenv("KEEL_WORKTREES", str(tmp_path / "wt-home"))
     projects.forget()
     projects._rows.clear()
-    projects.load([{"id": "demo", "root": str(repo), "storage": "store"}])
+    projects.load([{"id": "demo", "root": str(repo), "storage": request.param}])
     yield Path(repo), tmp_path / "wt-home" / "demo" / codegraph.GRAPH
     projects.forget()
     projects._rows.clear()

@@ -57,12 +57,24 @@ class StorageExport(
         }
         val root = projects.root(pid)
         val store = projects.storeOf(pid, ProjectService.STORE)!!
+        val keel = root.resolve(".keel")
+        if (mode == ProjectService.EXPORT) {
+            if (approvals.getObject().list(ApprovalService.WAITING, pid).any { it.kind == StorageCleanup.KIND }) {
+                throw Conflict("The old .keel folder from the move is still in the project (the Inbox asks about it).",
+                    "Answer that question first, then switch the export on.")
+            }
+            if ((listOf(keel) + REPO_PARTS.map { keel.resolve(it) }).any { Files.isSymbolicLink(it) }) {
+                throw Conflict("The project's .keel (or .keel/rules) is a link, so keel does not write through it.")
+            }
+        }
         guarded(pid, "switch the export") {
             if (mode == ProjectService.EXPORT) {
                 // the repo's own files win: a teammate may have committed them already
-                for (part in REPO_PARTS) copy(store.resolve("private").resolve(part), root.resolve(".keel").resolve(part), replace = false)
+                for (part in REPO_PARTS) copy(store.resolve("private").resolve(part), keel.resolve(part), replace = false)
             } else {
-                for (part in REPO_PARTS) copy(root.resolve(".keel").resolve(part), store.resolve("private").resolve(part), replace = true)
+                // the repo's files were the ones keel read: the store gets exactly them (a rule deleted there stays gone)
+                if (Files.exists(keel.resolve("rules"), LinkOption.NOFOLLOW_LINKS)) deleteTree(store.resolve("private/rules"))
+                for (part in REPO_PARTS) copy(keel.resolve(part), store.resolve("private").resolve(part), replace = true)
             }
             projects.setStorage(pid, mode)
         }
@@ -72,8 +84,8 @@ class StorageExport(
                 svc.create(KIND, pid, "Delete the exported config and rules from ${projects.require(pid).name}?",
                     "keel copied .keel/config.yml and .keel/rules/ back into its own storage and reads them from there " +
                         "now. The repo still has them. \"delete\" removes them from the project folder (and .keel when " +
-                        "nothing else is in it); if they are committed, commit that change yourself. \"deny\" keeps them " +
-                        "(keel does not read them).",
+                        "nothing else is in it); a file that differs from keel's copy (changed after the switch) stays. If " +
+                        "they are committed, commit that change yourself. \"deny\" keeps them (keel does not read them).",
                     mapOf("root" to root.toString()))
             }
         }
@@ -88,11 +100,23 @@ class StorageExport(
             throw Conflict("This project exports its config and rules again, so keel reads them from the repo.")
         }
         val root = projects.root(pid)
+        val store = projects.storeOf(pid, ProjectService.STORE)!!.resolve("private")
         guarded(pid, "delete the exported files") {
             val keel = root.resolve(".keel")
             if (Files.isSymbolicLink(keel)) return@guarded               // not keel's folder: never follow it
-            for (part in REPO_PARTS) deleteTree(keel.resolve(part))
-            if (Files.isDirectory(keel, LinkOption.NOFOLLOW_LINKS) && Files.list(keel).use { it.findAny().isEmpty }) Files.delete(keel)
+            for (part in REPO_PARTS) {
+                val p = keel.resolve(part)
+                if (Files.isSymbolicLink(p)) continue
+                if (!Files.exists(p)) continue
+                // only the files keel has the same copy of: one a teammate added or changed later is not lost
+                val files = Files.walk(p).use { all -> all.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }.toList() }
+                for (f in files) {
+                    val copy = store.resolve(keel.relativize(f).toString())
+                    if (Files.isRegularFile(copy) && Files.mismatch(f, copy) == -1L) Files.delete(f)
+                }
+                pruneEmpty(p)
+            }
+            pruneEmpty(keel)
         }
     }
 
@@ -124,6 +148,14 @@ class StorageExport(
         if (!replace && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) return
         Files.createDirectories(target.parent)
         Files.copy(f, target, StandardCopyOption.REPLACE_EXISTING)
+    }
+
+    /** Removes [p] and the folders under it that are empty (deepest first); keeps any with a file left. */
+    private fun pruneEmpty(p: Path) {
+        if (!Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) return
+        Files.walk(p).use { all -> all.sorted(Comparator.reverseOrder()).toList() }.forEach { d ->
+            if (Files.isDirectory(d, LinkOption.NOFOLLOW_LINKS) && Files.list(d).use { it.findAny().isEmpty }) Files.delete(d)
+        }
     }
 
     private fun deleteTree(p: Path) {

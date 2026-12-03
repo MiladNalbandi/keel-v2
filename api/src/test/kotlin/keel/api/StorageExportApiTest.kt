@@ -110,5 +110,36 @@ class StorageExportApiTest : ApiTest() {
         val (repo, _) = newProject("export-move-repo", mapOf("README.md" to "x\n", "docs/specs/a.md" to "# A\n", ".keel/config.yml" to "layout: repo\n"))
         post("/api/projects/$repo/storage", mapOf("mode" to "store")).andExpect(status().isConflict)
     }
+
+    @Test
+    fun `off takes the repo's rules as they are, and delete keeps a file keel has no same copy of`() {
+        val (pid, root) = storeProject("export-mirror")
+        val store = projects.storeOf(pid)!!
+        post("/api/projects/$pid/storage", mapOf("mode" to "export")).andExpect(status().isOk)
+        Files.delete(root.resolve(".keel/rules/a.yaml"))                         // the team deleted a rule
+        Files.writeString(root.resolve(".keel/rules/b.yaml"), "id: b\n")
+        post("/api/projects/$pid/storage", mapOf("mode" to "store")).andExpect(status().isOk)
+        assertThat(store.resolve("private/rules/a.yaml")).doesNotExist()
+        assertThat(store.resolve("private/rules/b.yaml")).exists()
+        Files.writeString(root.resolve(".keel/rules/c.yaml"), "id: c\n")         // a teammate's file after the switch
+        approvals.decide(waiting(pid).single().id, "delete")
+        assertThat(root.resolve(".keel/rules/c.yaml")).exists()
+        assertThat(root.resolve(".keel/rules/b.yaml")).doesNotExist()
+        assertThat(root.resolve(".keel/config.yml")).doesNotExist()
+    }
+
+    @Test
+    fun `export is refused while the old keel folder waits for its delete question, and through a link`() {
+        val (pid, root) = newProject("export-stale", mapOf("README.md" to "x\n", ".keel/config.yml" to "x: old\n"))
+        post("/api/projects/$pid/storage", mapOf("mode" to "store")).andExpect(status().isOk)
+        post("/api/projects/$pid/storage", mapOf("mode" to "export")).andExpect(status().isConflict)
+        assertThat(projects.storageOf(pid)).isEqualTo("store")
+
+        val (linked, lroot) = storeProject("export-link")
+        val elsewhere = Files.createTempDirectory("keel-elsewhere")
+        Files.createSymbolicLink(lroot.resolve(".keel"), elsewhere)
+        post("/api/projects/$linked/storage", mapOf("mode" to "export")).andExpect(status().isConflict)
+        assertThat(elsewhere.resolve("config.yml")).doesNotExist()
+    }
 }
 

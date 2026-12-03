@@ -259,7 +259,7 @@ def test_export_keeps_config_and_rules_in_the_repo_and_the_rest_in_the_store(tmp
     assert layout.keel_file(root, ".keel/config.yml") == root / ".keel" / "config.yml"
     assert layout.keel_file(root, ".keel/rules/a.yaml") == root / ".keel" / "rules" / "a.yaml"
     assert layout.keel_file(root, ".keel/specs/x.md") == store / "docs" / "specs" / "x.md"
-    assert layout.keel_file(root, ".keel/state.json") == store / "private" / "state.json"
+    assert layout.keel_file(root, ".keel/lenses/a.md") == store / "private" / "lenses" / "a.md"
     assert layout.agent_path(root, ".keel/config.yml") == ".keel/config.yml"
     assert worktrees.base(root) == tmp_path / "wt-home" / "team"
 
