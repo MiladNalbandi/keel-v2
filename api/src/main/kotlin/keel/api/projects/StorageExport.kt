@@ -58,13 +58,13 @@ class StorageExport(
         val root = projects.root(pid)
         val store = projects.storeOf(pid, ProjectService.STORE)!!
         val keel = root.resolve(".keel")
+        if ((listOf(keel) + REPO_PARTS.map { keel.resolve(it) }).any { Files.isSymbolicLink(it) }) {
+            throw Conflict("The project's .keel (or a part of it keel exports) is a link, so keel does not go through it.")
+        }
         if (mode == ProjectService.EXPORT) {
             if (approvals.getObject().list(ApprovalService.WAITING, pid).any { it.kind == StorageCleanup.KIND }) {
                 throw Conflict("The old .keel folder from the move is still in the project (the Inbox asks about it).",
                     "Answer that question first, then switch the export on.")
-            }
-            if ((listOf(keel) + REPO_PARTS.map { keel.resolve(it) }).any { Files.isSymbolicLink(it) }) {
-                throw Conflict("The project's .keel (or .keel/rules) is a link, so keel does not write through it.")
             }
         }
         guarded(pid, "switch the export") {
@@ -72,9 +72,22 @@ class StorageExport(
                 // the repo's own files win: a teammate may have committed them already
                 for (part in REPO_PARTS) copy(store.resolve("private").resolve(part), keel.resolve(part), replace = false)
             } else {
-                // the repo's files were the ones keel read: the store gets exactly them (a rule deleted there stays gone)
-                if (Files.exists(keel.resolve("rules"), LinkOption.NOFOLLOW_LINKS)) deleteTree(store.resolve("private/rules"))
-                for (part in REPO_PARTS) copy(keel.resolve(part), store.resolve("private").resolve(part), replace = true)
+                // the repo's files were the ones keel read: the store gets exactly them (a rule deleted there stays gone).
+                // The rules go into a new folder first and replace the old one only when the whole copy worked.
+                val rules = keel.resolve("rules")
+                if (Files.isDirectory(rules, LinkOption.NOFOLLOW_LINKS)) {
+                    val fresh = store.resolve("private/rules.new")
+                    deleteTree(fresh)
+                    copy(rules, fresh, replace = true)
+                    Files.createDirectories(fresh)
+                    val old = store.resolve("private/rules.old")
+                    deleteTree(old)
+                    val now = store.resolve("private/rules")
+                    if (Files.exists(now, LinkOption.NOFOLLOW_LINKS)) Files.move(now, old)
+                    Files.move(fresh, now)
+                    deleteTree(old)
+                }
+                copy(keel.resolve("config.yml"), store.resolve("private/config.yml"), replace = true)
             }
             projects.setStorage(pid, mode)
         }
