@@ -280,7 +280,7 @@ const TAIL_SECTIONS: GeneralSection[] = [
   {
     id: "where",
     title: "Where these are saved",
-    sub: "The settings on this page stay on this machine, in keel's database. The rules agents follow are files in the repo, shared with the team.",
+    sub: "The settings on this page stay on this machine, in keel's database. Below: where keel keeps the rules agents follow and its other files.",
     rows: [],
     after: WhereSaved,
     only: "project",

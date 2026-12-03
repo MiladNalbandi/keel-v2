@@ -5,15 +5,16 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { WORK, api, expectNoConsoleErrors, signIn, until, watchConsole } from "../lib/keel";
 
 const OUT = process.env.KEEL_E2E_OUT || "report";
 
-async function shot(page: Page, name: string) {
+async function shot(page: Page, name: string, at: Locator) {
   for (const [w, h, tag] of [[1280, 900, "desktop"], [390, 844, "phone"]] as const) {
     await page.setViewportSize({ width: w, height: h });
     await page.waitForTimeout(400);
+    await at.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${OUT}/${name}-${tag}.png`, fullPage: false });
   }
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -55,7 +56,7 @@ test.describe("J30 keel's files out of the project, and the export switch", () =
     await page.getByRole("button", { name: "Where these are saved" }).click();
     const move = page.getByTestId("move-to-storage");
     await move.scrollIntoViewIfNeeded();
-    await shot(page, "j30-move");
+    await shot(page, "j30-move", move);
     await move.click();
     const sw = page.getByTestId("export-switch");
     await expect(sw).toBeVisible({ timeout: 30_000 });
@@ -71,7 +72,7 @@ test.describe("J30 keel's files out of the project, and the export switch", () =
     await expect(sw).toHaveAttribute("aria-checked", "false");
     await sw.click();
     await expect(sw).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
-    await shot(page, "j30-export-on");
+    await shot(page, "j30-export-on", sw);
     expect((await api("GET", `/projects/${p.id}`)).storage).toBe("export");
     expect(readFileSync(join(root, ".keel", "config.yml"), "utf8")).toContain("make check");
     expect(readdirSync(join(root, ".keel")).sort()).toEqual(["config.yml", "rules"]);
