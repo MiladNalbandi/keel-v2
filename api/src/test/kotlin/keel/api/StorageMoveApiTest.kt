@@ -79,7 +79,7 @@ class StorageMoveApiTest : ApiTest() {
         assertThat(move.offer(repo)).isNull()
         val (busy, _) = newProject("move-busy", mapOf("README.md" to "x\n", ".keel/config.yml" to "x: 1\n"))
         val q = move.offer(busy)!!
-        jdbc.update("INSERT INTO threads(id, project_id, title, status, created_at, updated_at) VALUES ('t-busy', ?, 't', 'running', 'x', 'x')", busy)
+        jdbc.update("INSERT INTO threads(id, project_id, title, status, created_at, updated_at) VALUES (?, ?, 't', 'running', 'x', 'x')", "t-busy-$busy", busy)
         assertThatThrownBy { approvals.decide(q.id, "move") }.hasMessageContaining("while a flow")
         assertThat(projects.storageOf(busy)).isEqualTo("legacy")
     }
@@ -97,9 +97,9 @@ class StorageMoveApiTest : ApiTest() {
         assertThat(waiting(pid, StorageCleanup.KIND)).hasSize(1)               // still asked
         Files.delete(root.resolve(".keel/worktrees/old-flow/work.txt"))
         Files.delete(root.resolve(".keel/worktrees/old-flow"))
-        jdbc.update("INSERT INTO threads(id, project_id, title, status, created_at, updated_at) VALUES ('t-wt', ?, 't', 'waiting', 'x', 'x')", pid)
+        jdbc.update("INSERT INTO threads(id, project_id, title, status, created_at, updated_at) VALUES (?, ?, 't', 'waiting', 'x', 'x')", "t-wt-$pid", pid)
         assertThatThrownBy { approvals.decide(cleanup.id, "delete") }.hasMessageContaining("while a flow")
-        jdbc.update("UPDATE threads SET status = 'done' WHERE id = 't-wt'")
+        jdbc.update("UPDATE threads SET status = 'done' WHERE id = ?", "t-wt-$pid")
         approvals.decide(cleanup.id, "delete")
         assertThat(root.resolve(".keel")).doesNotExist()
         assertThat(StorageMove.moving).doesNotContain(pid)
