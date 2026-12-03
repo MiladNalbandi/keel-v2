@@ -336,6 +336,9 @@ class FlowService(
               ownBranch: Boolean = true, branch: String? = null, force: Boolean? = null, base: String? = null,
               connection: Any? = null): JsonNode {
         if (title.isBlank()) throw BadRequest("Give the flow a title", "One short line: what should this flow build or fix?")
+        if (pid in keel.api.projects.StorageMove.moving) {
+            throw keel.api.common.Conflict("keel is moving this project's files into its own storage.", "Start the flow again in a moment.")
+        }
         cap?.check()
         // #101 a start runs the workflow that was asked for: 0.19.0 harness mode's `engine` option is dropped
         val options = options?.minus("engine")

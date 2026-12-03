@@ -60,8 +60,13 @@ Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engi
   - 4b: the storage mode a project gets once (`ProjectService.firstStorage`: legacy when it has `.keel` or repo-layout
     files, else `KEEL_STORAGE_DEFAULT`), for new projects at register and for older rows (NULL) at start
     (`fillStorage`). The default stays `legacy` until 4e.
-  - 4c: Inbox migration legacy → store (two OKs: copy, then delete the old `.keel`; a "no" is remembered) + the
-    `legacy-keel` e2e journey.
+  - 4c (api `projects/StorageMove.kt`): at start, a legacy project with its own `.keel` (folder or link; not the repo
+    layout) gets one Inbox question (kind `storage-move`: move / deny). "deny" is remembered (kv
+    `storage-move-declined:<id>`). "move" (refused while a flow runs or waits; new flow starts refused while it copies)
+    copies `.keel/…` (a link's target; without `worktrees/`) into the store's docs/private split, sets the mode to
+    store, keeps the old `.keel` and asks the second question (kind `storage-cleanup`: delete / deny). "delete"
+    removes `.keel` (a link: only the link), keel's `.codegraph` and keel's `.git/info/exclude` lines, then
+    `git worktree prune`. The web's generic approval card shows both. The `legacy-keel` e2e journey comes with 4e.
   - 4d: export switch (store ↔ export) + the `export` e2e journey.
   - 4e: README / GUIDE / layout docs, `content/agents` texts, the `no-keel-files` e2e journey, and the flip:
     `KEEL_STORAGE_DEFAULT=store` by default. Release.
