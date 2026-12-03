@@ -100,7 +100,7 @@ data), checked in a real browser when it has a page, then a release.
   on [connection]".
 - Tests: engine start defaults, MCP, web setting; a real Claude Code run without `engine=`.
 
-### Step 1 (#326): test and sort what we have
+### Step 1 (#326): test and sort what we have — runs done (docs/plans/keel-core-status.md)
 
 - Real runs on the demo app, on a real model and on a real Claude Code session: every visible flow, and Code Review,
   KeelBot, Tasks, Git, Database, CI, Cluster, Wiki.
@@ -108,6 +108,13 @@ data), checked in a real browser when it has a page, then a release.
   hide.
 - Every bug found gets an issue; the blocking ones are fixed in this step.
 - Decide with Milad which flows become which block.
+- Found and fixed here: a hand-over on a session asked for an API key (#338); session flows' tests were simulated (#339).
+  Found, for step 2: "nothing to run" is called a pass (cover, lint: #340).
+
+### Step 1b (#335): KeelBot on your connected session
+
+- KeelBot's model picker offers your connected session; each turn is a work order the session runs as a sub-agent (the
+  #322 path); Ask mode stays read only (keel puts back changes). Milad: "KeelBot should use the subscription as well."
 
 ### Step 2 (#327): starting a flow never blocks
 
@@ -168,6 +175,7 @@ sessions), #218 (`keel_session_next` waits when the flow is done), #208 (a new M
 
 ## Decided
 
-- The order: 0 → 5 → 1 → 2 → 3 → 4 → 6 → 7 (5 moved up because it is small and daily).
+- The order: 0 → 5 → 1 → 1b → 2 → 3 → 4 → 6 → 7 (5 moved up because it is small and daily; 1b, KeelBot on the
+  session, asked on 2026-12-03).
 - The old flows go behind "More" (not deleted yet).
 - Plan parts are keel Tasks.

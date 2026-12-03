@@ -1,10 +1,11 @@
 """#267 one connection per flow (docs/plans/flow-connection.md): every model call of a flow runs on the connection the
 person picked at the start, never on another one and never on the fake model by itself; a connection that is not there
 stops the call with a clear question; a flow on a connected session is bound to that one session, and only a person may
-send one of its steps (or its goldfish review) to an API connection.
+send one of its steps to an API connection; a child flow (a goldfish review) runs on the same session (#326).
 
 Real flows, the model API scripted (scripted_model.py): each test asserts what the runner really received."""
 import json
+import time
 
 import pytest
 
@@ -337,53 +338,35 @@ def test_a_person_moves_the_flow_and_the_old_session_is_refused(client, repo, tw
     assert r.status_code == 409
 
 
-def test_a_goldfish_review_of_a_session_flow_waits_for_a_person_to_pick_its_connection(client, repo, two_sessions, monkeypatch):
-    scripted(monkeypatch, "done")                    # the goldfish reviewers' model API (they run on Anthropic)
-    a, _b = two_sessions
-    tid, s = bound_flow(client, repo, a)                     # no Anthropic key of its own: it comes with the answer
+def test_a_goldfish_review_of_a_session_flow_runs_on_the_same_session(client, repo, two_sessions, monkeypatch):
+    """#326 (was #267's person-only switch): since #322 a child flow's agent steps are work orders for the session, so
+    a goldfish review of a session flow starts at once on that session; its reviewers are fresh sub-agents, keel's
+    model never runs and no API key is needed."""
+    ran = scripted(monkeypatch, "done")                   # keel's own model: it must not be called
+    a, b = two_sessions
+    tid, s = bound_flow(client, repo, a)
     client.post(f"/sessions/flows/{tid}/plan", json={"session": a, "plan": PLAN}, headers={"X-Keel-Session": A})
     s = wait(client, tid)
     assert s["waiting"]["step"] == "plan_gate", s
-    assert client.post(f"/threads/{tid}/mode", json={"mode": "auto"}).status_code == 200
     s = decide(client, tid, payload={"choice": "goldfish"})
-    w = s["waiting"]
-    assert w["step"] == "plan_goldfish" and w["kind"] == "connection" and w["person"] is True, w
-    assert "goldfish review runs keel's own agents" in w["detail"] and not s.get("children")
-    # auto mode did not answer it, MCP may not, and the plan gate's answer cannot be replayed into it
-    r = client.post(f"/threads/{tid}/resume", json={"decision": "approve", "payload": {"choice": "switch", "switch_to": "claude",
-                                                                                     "wait": w["wait"]}})
-    assert r.status_code == 403
-    assert client.post(f"/threads/{tid}/mode", json={"mode": "manual"}).status_code == 200   # the plan gate asks again
-    s = decide(client, tid, person=True, payload={"choice": "cancel", "question_id": w["id"]})
-    assert s["waiting"]["step"] == "plan_gate" and not s.get("children"), s
-    s = decide(client, tid, payload={"choice": "goldfish"})
-    w = s["waiting"]
-    s = decide(client, tid, person=True, target_keys={"claude": "sk-ant"},
-               payload={"choice": "switch", "switch_to": "claude", "wait": w["wait"], "question_id": w["id"]})
     kids = s.get("children") or []
-    assert len(kids) == 1, s
-    child = client.get(f"/threads/{kids[0]['thread_id']}").json()
-    assert child["connection"]["provider"] == "claude" and child["workflow_id"] == "design-review"
-    engine = client.app.state.engine
-    assert set(engine.keys.get(kids[0]["thread_id"]) or {}) & set(conn.KEY_NAMES) == {"claude"}
-    assert "claude" not in (engine.keys.get(tid) or {})                # the parent never got the key
-    # a restart between the child's start and the step's checkpoint: the step finds that child, it starts no other
-    link = json.loads(client.portal.call(engine._row, kids[0]["thread_id"])["body"])["parent"]
-    assert link["key"].startswith("start_flow|plan_goldfish") and link["attempt"]
-    assert client.portal.call(engine.child_of, tid, {"key": link["key"], "attempt": link["attempt"]}) == kids[0]["thread_id"]
-    assert client.portal.call(engine.child_of, tid, {"key": link["key"], "attempt": "another-approval"}) is None
-    # another goldfish review (a new visit, with its own approval) starts a fresh child; it never reuses the first
-    s = wait(client, tid)
-    if s["waiting"]["step"] != "plan_gate":
-        s = decide(client, tid, person=True, payload={"choice": "approve", "question_id": s["waiting"]["id"]})
-    assert s["waiting"]["step"] == "plan_gate", s
-    s = decide(client, tid, payload={"choice": "goldfish"})
-    w = s["waiting"]
-    assert w["step"] == "plan_goldfish" and w["kind"] == "connection", w
-    s = decide(client, tid, person=True, target_keys={"claude": "sk-ant"},
-               payload={"choice": "switch", "switch_to": "claude", "wait": w["wait"], "question_id": w["id"]})
-    kids2 = [k["thread_id"] for k in s.get("children") or []]
-    assert len(kids2) == 2 and len(set(kids2)) == 2, (s["status"], s.get("waiting"), s.get("note"), s.get("children"))
+    assert len(kids) == 1 and (s.get("waiting") or {}).get("kind") != "connection", s
+    kid = kids[0]["thread_id"]
+    child = client.get(f"/threads/{kid}").json()
+    assert child["workflow_id"] == "design-review" and child["connection"]["session"] == a, child["connection"]
+    assert not set(client.app.state.engine.keys.get(kid) or {}) & set(conn.KEY_NAMES)   # no API key went along
+    # the reviewers come to the parent's session as agent work orders; the other session gets nothing
+    deadline = time.time() + 20
+    got = []
+    while not got and time.time() < deadline:
+        r = client.post(f"/sessions/{a}/next", headers={"X-Keel-Session": A}).json()
+        got = [o for o in r.get("orders") or [] if o.get("kind") == "agent" and o.get("flow") == kid]
+        time.sleep(0.05)
+    assert got, "no work order of the goldfish review reached the session"
+    assert all(o.get("flow") != kid for o in client.post(f"/sessions/{b}/next", headers={"X-Keel-Session": B}).json().get("orders") or [])
+    assert not ran.runs                                      # keel's own model never ran
+    client.post(f"/threads/{kid}/stop")
+    client.post(f"/threads/{tid}/stop")
 
 
 # ------------------------------------------------------------------ MCP: keel_start_flow picks ONE named session

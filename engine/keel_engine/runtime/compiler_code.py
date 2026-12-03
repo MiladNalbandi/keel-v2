@@ -204,17 +204,15 @@ class CodeMixin:
         seed = {"title": (item or {}).get("title") or ctx.title, "request": ctx.request}
         seed.update({k: self._seed_value(v, state, item) for k, v in raw_seed.items()})
         link = {"thread_id": ctx.thread_id, "workflow": self.wf.id, "step": step.id}
-        if conn_mod.is_session(ctx.connection) and flow != "harness":
-            # #267 a flow on a connected session: keel's own agents run the child only on the API connection a person
-            # picks (pending.py asks in this step's next run; plan 4.5b)
+        if conn_mod.is_session(ctx.connection):
+            # #326 a flow on a connected session hands over on the same session: since #322 every agent step of any flow
+            # is a work order the session runs as a sub-agent, so the child (a goldfish review, diagnose → fix, a hunt's
+            # fixes) needs no API connection. Its sub-agents start fresh, so a goldfish reviewer still has no history.
+            # A person's earlier switch of this step (#267, plan 4.5b) still sends the child to the connection picked.
             sw = self._switch_of(state, step)
-            if not sw:
-                exc = conn_mod.NeedsSwitch(f"the {flow} flow runs keel's own agents, and this flow runs on "
-                                           f"{conn_mod.label(ctx.connection)}", ctx.connection)
-                exc.action = {"kind": "start_flow", "flow": flow}
-                raise exc
-            link["connection"] = sw["to"]
-            link["attempt"] = str(sw.get("attempt") or "")
+            link["connection"] = sw["to"] if sw else ctx.connection
+            if sw:
+                link["attempt"] = str(sw.get("attempt") or "")
         # #267 this visit's identity: the children this step (and item) started in earlier visits are in the state's
         # checkpoint, so a retry of this visit (also after a restart) has the same key and finds its child, and a new
         # visit (another goldfish review) gets a new key and a fresh child. Both lookups below use it.

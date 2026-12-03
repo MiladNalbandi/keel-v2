@@ -752,9 +752,7 @@ class Engine:
                 if not default:
                     raise EngineError(400, "The parent flow has no connection and no default model to start a child on.")
                 conn = conn_mod.from_model(default)
-        if conn_mod.is_session(conn) and wf.id != "harness":
-            raise EngineError(409, f"The {wf.id} flow runs keel's own agents, and this flow runs on {conn_mod.label(conn)}.",
-                              "A person chooses an API connection for it first (the plan gate asks).")
+        # #326 a child on a connected session: its agent steps are the session's work orders (#322), like its parent's
         child["connection"] = conn
         child["ready_connections"] = list(self.ready.get(parent) or [])
         # the parent's own keys; a child on the connection a person chose gets that approval's keys (never the parent's)
