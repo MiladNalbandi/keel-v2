@@ -3,7 +3,8 @@
   legacy  keel's files are in the project's own .keel/ (or docs/ in layout repo): keel as before this change.
   store   keel's files are in keel's own storage, <KEEL_DATA>/projects/<project-id>/ (docs/ and private/), and keel's
           flow worktrees in a host folder keel owns (worktrees_home()/<project-id>/<name>). Nothing in the project.
-  export  as legacy, but chosen by the team: config and rules live in the repo's .keel/ on purpose.
+  export  as store, but chosen by the team: config and rules (.keel/config.yml, .keel/rules/) live in the repo's
+          .keel/ on purpose, so the team commits them (IN_REPO); everything else is in the store as for `store`.
 
 The mode is stored once per project in the api's database (projects.storage) and never guessed from the disk: a later
 `mkdir .keel`, a branch with a tracked .keel/config.yml or a worktree never changes it. The engine learns it from the
@@ -27,6 +28,19 @@ from pathlib import Path
 from . import config
 
 MODES = ("legacy", "store", "export")
+STORED = ("store", "export")    # the modes with a store and keel's own worktrees folder
+IN_REPO = ("config.yml", "rules")   # export: the parts of .keel/ that stay in the repo
+
+
+def stored(mode: str | None) -> bool:
+    """The mode keeps keel's files in a store (store, export)."""
+    return mode in STORED
+
+
+def in_repo(mode: str | None, logical: str) -> bool:
+    """export: `logical` (.keel/config.yml, .keel/rules/…) is in the repo's .keel/, not in the store."""
+    parts = str(logical).replace("\\", "/").split("/")
+    return mode == "export" and len(parts) > 1 and parts[0] == ".keel" and parts[1] in IN_REPO
 TTL = 30.0          # seconds an entry (or a failed api call) is trusted
 FETCH_TIMEOUT = 2.0
 ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,80}$")
@@ -46,7 +60,7 @@ class Project:
     id: str
     root: str               # the project folder as this keel sees it
     mode: str               # one of MODES
-    store: Path | None      # store mode: <KEEL_DATA>/projects/<id>; else None
+    store: Path | None      # store and export: <KEEL_DATA>/projects/<id>; else None
     worktrees: Path         # where keel puts this project's flow worktrees
 
 
@@ -95,11 +109,11 @@ def _make(row: dict) -> Project | None:
     mode = str(row.get("storage") or "").strip() or default_mode()
     if mode not in MODES:
         mode = "legacy"
-    store = store_dir(pid) if mode == "store" else None
+    store = store_dir(pid) if stored(mode) else None
     home = worktrees_home()
-    if mode == "store" and (home is None or store is None):
+    if stored(mode) and (home is None or store is None):
         mode, store = "legacy", None                     # no place outside the project: keel as before
-    wt = home / pid if mode == "store" and home is not None else Path(root) / ".keel" / "worktrees"
+    wt = home / pid if stored(mode) and home is not None else Path(root) / ".keel" / "worktrees"
     return Project(pid, _norm(root), mode, store, wt)
 
 
@@ -207,7 +221,7 @@ def store_for_write(path: str | os.PathLike) -> Project | None:
     folder that is no project when the default is store (keel never makes an empty store for an unknown folder)."""
     hit = of(path)
     if hit is not None:
-        return hit if hit.mode == "store" else None
+        return hit if stored(hit.mode) else None
     if default_mode() != "store":
         return None
     if not reachable():
@@ -220,7 +234,7 @@ def ensure_store(p: Project) -> None:
     """Makes a store project's folders with their modes (issue #246; docker/keel-start lock_data sets the same at
     start): the store 0710 (the agents' user passes, cannot list), docs/ group read-write with setgid (new files keep
     keel's group), private/ 0700 (keel's only). Nothing for another mode."""
-    if p.mode != "store" or p.store is None:
+    if not stored(p.mode) or p.store is None:
         return
     for folder, mode in ((p.store, 0o710), (p.store / "docs", 0o2770), (p.store / "private", 0o700)):
         try:

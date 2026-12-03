@@ -207,7 +207,7 @@ def keeps(cwd: str) -> list[str]:
         hit = projects.of(real)
     except Exception:  # noqa: BLE001 - no answer: the project only
         hit = None
-    if hit is not None and hit.mode == "store" and hit.store is not None:
+    if hit is not None and projects.stored(hit.mode) and hit.store is not None:
         projects.ensure_store(hit)                          # a fresh store: bwrap cannot bind a folder that is not there
         docs = os.path.realpath(hit.store / "docs")
         if os.path.isdir(docs):

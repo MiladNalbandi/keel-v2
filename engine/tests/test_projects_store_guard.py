@@ -127,3 +127,17 @@ def test_shorthand_citations_never_list_another_store_or_change_a_legacy_project
     (plain / "src").mkdir(parents=True)
     (plain / "src" / "a.py").write_text("x = 1\n")
     assert knowledge.Files(str(plain), []).disk() == ["src/a.py"]
+
+
+def test_an_export_projects_config_in_the_repo_is_guarded_as_keels_rules(tmp_path):
+    from keel_engine import hook
+
+    root = tmp_path / "team"
+    root.mkdir()
+    projects.load([{"id": "team", "root": str(root), "storage": "export"}])
+    cfg = rules.make_config({})
+    cfg["root"] = str(root)
+    assert rules.classify(cfg, str(root / ".keel" / "config.yml")) == "keel-rules"
+    assert rules.classify(cfg, str(root / ".keel" / "rules" / "x.yaml")) == "keel-rules"
+    assert hook._store_hint(str(root), ".keel/config.yml") is None          # the rule guard decides, as for legacy
+    assert "instead" in hook._store_hint(str(root), ".keel/specs/a.md")     # the rest is in the store

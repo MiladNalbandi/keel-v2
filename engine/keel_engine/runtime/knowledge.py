@@ -113,7 +113,7 @@ class Files(list):
             hit = projects.of(self.root)
         except Exception:  # noqa: BLE001 - no answer: the folders above only
             return []
-        if hit is None or hit.mode != "store" or hit.store is None:
+        if hit is None or not projects.stored(hit.mode) or hit.store is None:
             return []
         docs = Path(hit.store) / "docs"
         out: list[str] = []

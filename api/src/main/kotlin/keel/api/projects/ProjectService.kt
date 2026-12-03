@@ -97,6 +97,9 @@ class ProjectService(
         const val STORE = "store"
         const val EXPORT = "export"
         val STORAGE_MODES = setOf(LEGACY, STORE, EXPORT)
+
+        /** #246 the modes with a store and keel's own worktrees folder (engine projects.stored). */
+        fun stored(storage: String?) = storage == STORE || storage == EXPORT
     }
 
     init {
@@ -106,6 +109,7 @@ class ProjectService(
     /** #246 every Layout.keelFile(root, …) asks this service: the store of the project whose folder holds `root`. */
     fun installStoreLookup() {
         Layout.storeLookup = { root -> storeOfRoot(root) }
+        Layout.exportLookup = { root -> exportRootOf(root) }
     }
 
     /**
@@ -114,12 +118,19 @@ class ProjectService(
      * read as "legacy" (that would put a store project's files into its folder): it fails the call.
      */
     fun storeOfRoot(root: Path): Path? {
+        val hit = nearest(root) ?: return null
+        return storeOf(hit.first, hit.third ?: LEGACY)
+    }
+
+    /** #246 phase 4d the folder of the export project whose folder is [root] or holds it; null for any other mode. */
+    fun exportRootOf(root: Path): Path? = nearest(root)?.takeIf { it.third == EXPORT }?.second
+
+    private fun nearest(root: Path): Triple<String, Path, String?>? {
         val p = root.toAbsolutePath().normalize()
         val rows = jdbc.query("SELECT id, root, storage FROM projects") { rs, _ ->
             Triple(rs.getString(1), Paths.get(rs.getString(2)).toAbsolutePath().normalize(), rs.getString(3)?.trim())
         }
-        val hit = rows.filter { p.startsWith(it.second) }.maxByOrNull { it.second.nameCount } ?: return null
-        return if (hit.third == STORE) storeOf(hit.first, STORE) else null
+        return rows.filter { p.startsWith(it.second) }.maxByOrNull { it.second.nameCount }
     }
 
     private val log = LoggerFactory.getLogger(javaClass)
@@ -369,16 +380,16 @@ class ProjectService(
      * folder; keel2 sets it to a path on the person's computer), <home>/<id>.
      */
     fun worktreesBase(pid: String, root: Path): Path =
-        if (storageOf(pid) == STORE) worktreesHome().resolve(pid) else root.resolve(".keel/worktrees")
+        if (stored(storageOf(pid))) worktreesHome().resolve(pid) else root.resolve(".keel/worktrees")
 
     /** #246 keel's worktrees folder for store projects (engine projects.worktrees_home). */
     fun worktreesHome(): Path =
         System.getenv("KEEL_WORKTREES")?.trim()?.takeIf { it.isNotEmpty() }?.let { Paths.get(it) }
             ?: (runCatching { props.dataDir.toRealPath() }.getOrNull() ?: props.dataDir.toAbsolutePath().normalize()).parent.resolve("worktrees")
 
-    /** #246 store: $KEEL_DATA/projects/<id> (not created here); null for legacy and export. */
+    /** #246 store and export: $KEEL_DATA/projects/<id> (not created here); null for legacy. */
     fun storeOf(pid: String, storage: String = storageOf(pid)): Path? =
-        if (storage == STORE) props.dataDir.resolve("projects").resolve(pid) else null
+        if (stored(storage)) props.dataDir.resolve("projects").resolve(pid) else null
 
     /**
      * #246 sets a project's storage mode (only the migration and the export switch do: it is never guessed) and tells

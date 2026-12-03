@@ -163,7 +163,8 @@ def hide(root: str | Path, lay: Layout | None = None) -> bool:
     from . import projects
 
     lay = lay or resolve(root)
-    if not lay.hidden or projects.mode_of(root) == "store":     # store: keel's files are not in the project at all
+    if not lay.hidden or projects.stored(projects.mode_of(root)):  # store: nothing of keel's in the project; export:
+        # its .keel/ holds only config and rules, for the team to commit
         return False
     return git.exclude(str(root), EXCLUDE, f"keel (layout {lay.name}): keel's files stay out of git")
 
@@ -197,8 +198,9 @@ def keel_file(root: str | Path, logical: str, write: bool = False) -> Path:
     """The real file of `logical`, a path as keel names it (.keel/specs/x.md, .keel/config.yml, …), for the project at
     `root` (or one of its flow worktrees).
 
-    legacy / export: <root>/<logical>, as before. store: <store>/docs/<rest> for the parts agents may use (STORE_DOCS),
-    <store>/private/<rest> for the others. `..`, absolute paths and links that leave the store are refused. With
+    legacy: <root>/<logical>, as before. store: <store>/docs/<rest> for the parts agents may use (STORE_DOCS),
+    <store>/private/<rest> for the others. export: as store, but config.yml and rules/ in the project's own .keel/
+    (<project>/<logical>, the main folder also for a flow worktree: every worktree reads the same ones). `..`, absolute paths and links that leave the store are refused. With
     `write`, a project keel cannot place (api down, or not a project while new projects use the store) raises
     projects.StoreUnavailable instead of writing into the folder."""
     from . import projects
@@ -207,8 +209,10 @@ def keel_file(root: str | Path, logical: str, write: bool = False) -> Path:
     if len(parts) > 1 and parts[1] == "worktrees":
         raise KeelPathError("keel's flow worktrees are not keel files: tools/worktrees.py base() says where they are")
     hit = projects.store_for_write(root) if write else projects.of(root)
-    if hit is None or hit.mode != "store" or hit.store is None:
+    if hit is None or not projects.stored(hit.mode) or hit.store is None:
         return Path(root).joinpath(*parts)
+    if projects.in_repo(hit.mode, logical):
+        return Path(hit.root).joinpath(*parts)
     if write:
         projects.ensure_store(hit)
     base = hit.store / store_part(logical)
@@ -256,7 +260,7 @@ def logical_of(path: str | Path) -> str | None:
 
 
 def agent_path(root: str | Path, rel: str) -> str:
-    """How a prompt names a keel path to an agent: `rel` as it is (legacy, export, and every non-.keel path), the real
+    """How a prompt names a keel path to an agent: `rel` as it is (legacy, export's config and rules, and every non-.keel path), the real
     path in keel's storage for a store project's .keel/… file or folder (#246): a CLI agent's own file tools work on
     the disk, so `.keel/specs` would land in the project."""
     r = str(rel).replace("\\", "/").rstrip("/")
