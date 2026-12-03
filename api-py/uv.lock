@@ -134,7 +134,7 @@ wheels = [
 
 [[package]]
 name = "keel-api"
-version = "0.45.10"
+version = "0.46.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
