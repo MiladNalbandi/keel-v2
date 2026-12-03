@@ -18,6 +18,7 @@ class StorageMoveApiTest : ApiTest() {
     @Autowired lateinit var move: StorageMove
     @Autowired lateinit var approvals: ApprovalService
     @Autowired lateinit var jdbc: org.springframework.jdbc.core.JdbcTemplate
+    @Autowired lateinit var flows: keel.api.flow.FlowService
 
     private fun waiting(pid: String, kind: String) = approvals.list(ApprovalService.WAITING, pid).filter { it.kind == kind }
 
@@ -29,7 +30,7 @@ class StorageMoveApiTest : ApiTest() {
             ".keel/specs/001-a.md" to "# A\n",
             ".keel/knowledge/stack.md" to "# stack\n",
         ))
-        Files.createDirectories(root.resolve(".keel/worktrees/old-flow"))
+        Files.createDirectories(root.resolve(".keel/worktrees"))
         Files.writeString(root.resolve(".git/info/exclude"), "# mine\n*.log\n# keel (layout keel): keel's files stay out of git\n/.keel\n/.keel/\n")
         val q = move.offer(pid)!!
         assertThat(move.offer(pid)).isNull()                                  // asked once
@@ -81,5 +82,49 @@ class StorageMoveApiTest : ApiTest() {
         jdbc.update("INSERT INTO threads(id, project_id, title, status, created_at, updated_at) VALUES ('t-busy', ?, 't', 'running', 'x', 'x')", busy)
         assertThatThrownBy { approvals.decide(q.id, "move") }.hasMessageContaining("while a flow")
         assertThat(projects.storageOf(busy)).isEqualTo("legacy")
+    }
+
+    @Test
+    fun `delete keeps the old keel while old flow worktrees are in it, and waits on a running flow`() {
+        val (pid, root) = newProject("move-wt", mapOf("README.md" to "x\n", ".keel/config.yml" to "x: 1\n"))
+        Files.createDirectories(root.resolve(".keel/worktrees/old-flow"))
+        Files.writeString(root.resolve(".keel/worktrees/old-flow/work.txt"), "not committed\n")
+        approvals.decide(move.offer(pid)!!.id, "move")
+        val cleanup = waiting(pid, StorageCleanup.KIND).single()
+        assertThat(move.offer(pid)).isNull()                                  // no new question while the second waits
+        assertThatThrownBy { approvals.decide(cleanup.id, "delete") }.hasMessageContaining("worktrees")
+        assertThat(root.resolve(".keel/worktrees/old-flow/work.txt")).exists()
+        assertThat(waiting(pid, StorageCleanup.KIND)).hasSize(1)               // still asked
+        Files.delete(root.resolve(".keel/worktrees/old-flow/work.txt"))
+        Files.delete(root.resolve(".keel/worktrees/old-flow"))
+        jdbc.update("INSERT INTO threads(id, project_id, title, status, created_at, updated_at) VALUES ('t-wt', ?, 't', 'waiting', 'x', 'x')", pid)
+        assertThatThrownBy { approvals.decide(cleanup.id, "delete") }.hasMessageContaining("while a flow")
+        jdbc.update("UPDATE threads SET status = 'done' WHERE id = 't-wt'")
+        approvals.decide(cleanup.id, "delete")
+        assertThat(root.resolve(".keel")).doesNotExist()
+        assertThat(StorageMove.moving).doesNotContain(pid)
+    }
+
+    @Test
+    fun `no on the delete question keeps the old keel`() {
+        val (pid, root) = newProject("move-keep", mapOf("README.md" to "x\n", ".keel/config.yml" to "x: 1\n"))
+        approvals.decide(move.offer(pid)!!.id, "move")
+        approvals.decide(waiting(pid, StorageCleanup.KIND).single().id, "deny")
+        assertThat(root.resolve(".keel/config.yml")).exists()
+        assertThat(projects.storageOf(pid)).isEqualTo("store")
+        assertThat(move.offer(pid)).isNull()
+    }
+
+    @Test
+    fun `no flow starts while keel moves the project's files`() {
+        val (pid, _) = newProject("move-start", mapOf("README.md" to "x\n", ".keel/config.yml" to "x: 1\n"))
+        StorageMove.moving.add(pid)
+        try {
+            assertThatThrownBy { flows.start(pid, "build", "a flow", null) }.hasMessageContaining("moving this project's files")
+            assertThatThrownBy { move.move(pid) }.hasMessageContaining("already")
+        } finally {
+            StorageMove.moving.remove(pid)
+        }
+        assertThat(projects.storageOf(pid)).isEqualTo("legacy")
     }
 }

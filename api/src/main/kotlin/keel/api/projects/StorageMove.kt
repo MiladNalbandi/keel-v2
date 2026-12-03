@@ -79,11 +79,12 @@ class StorageMove(
     /** Copies `.keel/…` into the store (docs/ and private/), sets the mode to store and asks before deleting the old one. */
     fun move(pid: String): Path {
         if (!movable(pid)) throw Conflict("This project's keel files cannot be moved (they are not in its own .keel any more).")
-        refuseWhileFlowsRun(jdbc, pid, "move keel's files")
         val root = projects.root(pid)
         val store = projects.storeOf(pid, ProjectService.STORE)!!
+        // first mark it (no flow starts from now on), then check that none runs or waits: no gap in between
         if (!moving.add(pid)) throw Conflict("keel is moving this project's files already.")
         try {
+            refuseWhileFlowsRun(jdbc, pid, "move keel's files")
             val keel = root.resolve(".keel")
             val src = if (Files.isSymbolicLink(keel)) keel.toRealPath() else keel
             makeStore(store)
@@ -103,7 +104,8 @@ class StorageMove(
         val row = projects.require(pid)
         approvals.getObject().create(StorageCleanup.KIND, pid, "Delete the old .keel folder of ${row.name}?",
             "keel copied this project's files into its own storage and uses them from there now. The old .keel is " +
-                "still in the project. \"delete\" removes it (for a .keel link only the link, never what it points to), " +
+                "still in the project. \"delete\" removes it (for a .keel link only the link, never what it points to; " +
+                "not while old flow worktrees are still in .keel/worktrees), " +
                 "keel's code graph index (.codegraph) and the lines keel added to .git/info/exclude. \"deny\" keeps them.",
             mapOf("root" to row.root))
         log.info("moved keel's files of {} into {}", pid, store)
@@ -153,9 +155,25 @@ class StorageCleanup(
         if (projects.storageOf(pid) != ProjectService.STORE) {
             throw Conflict("This project does not keep its files in keel's storage, so its .keel is still in use.")
         }
-        StorageMove.refuseWhileFlowsRun(jdbc, pid, "delete the old .keel")
         val root = projects.root(pid)
         val keel = root.resolve(".keel")
+        if (!StorageMove.moving.add(pid)) throw Conflict("keel is changing this project's files already.")
+        try {
+            StorageMove.refuseWhileFlowsRun(jdbc, pid, "delete the old .keel")
+            if (!Files.isSymbolicLink(keel) && hasWorktrees(keel.resolve("worktrees"))) {
+                throw Conflict("Old flow worktrees are still in .keel/worktrees, maybe with work that is not committed.",
+                    "Finish or remove those flows (or move their work), then answer again.")
+            }
+            remove(root, keel)
+        } finally {
+            StorageMove.moving.remove(pid)
+        }
+    }
+
+    private fun hasWorktrees(dir: Path): Boolean =
+        Files.isDirectory(dir) && Files.list(dir).use { all -> all.anyMatch { Files.isDirectory(it) } }
+
+    private fun remove(root: Path, keel: Path) {
         if (Files.isSymbolicLink(keel)) Files.delete(keel)                // the link only, never its target
         else if (Files.isDirectory(keel)) deleteTree(keel)
         val graph = root.resolve(".codegraph")
@@ -170,7 +188,13 @@ class StorageCleanup(
 
     /** The lines keel added to .git/info/exclude (engine git.exclude: a "# keel…" comment and keel's own patterns). */
     private fun removeExcludeLines(root: Path) {
-        val f = root.resolve(".git/info/exclude")
+        // the clone's own exclude file (a worktree or submodule's .git is a file: ask git where it is)
+        val f = runCatching {
+            val p = ProcessBuilder("git", "rev-parse", "--git-path", "info/exclude").directory(root.toFile()).start()
+            val out = p.inputStream.bufferedReader().readText().trim()
+            p.waitFor()
+            if (p.exitValue() == 0 && out.isNotEmpty()) root.resolve(out) else null
+        }.getOrNull() ?: root.resolve(".git/info/exclude")
         if (!Files.isRegularFile(f)) return
         val kept = Files.readAllLines(f).filterNot { it.trim() in KEEL_PATTERNS || it.trim().startsWith("# keel") }
         Files.write(f, kept.joinToString("\n", postfix = if (kept.isEmpty()) "" else "\n").toByteArray())
