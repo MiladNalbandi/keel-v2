@@ -244,6 +244,8 @@ class McpLevelGuard(
             post("^/api/projects$"),
             post("^/api/projects/bulk$"),
             delete("^/api/projects/[^/]+$"),
+            // #246 phase 4d where keel keeps a project's files (moves and deletes them in the project)
+            post("^/api/projects/[^/]+/storage$"),
             put("^/api/projects/[^/]+/settings$"),
             put("^/api/projects/[^/]+/plugins/[^/]+$"),
             put("^/api/workflows/[^/]+$"),
