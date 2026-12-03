@@ -19,10 +19,14 @@ an interrupt() unless re-running it is the intended retry.
 from __future__ import annotations
 
 import asyncio
+import copy
 import dataclasses
+import datetime
 import hashlib
+import json
 import logging
 import re
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -31,34 +35,36 @@ from langgraph.errors import GraphBubbleUp
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
-from .. import agent_names, models, rules
+from .. import addons, agent_names, extensions, models, rules
+from . import pending as pending_mod
+from . import doc_history, kept_skips, md, review_config, test_scope, thread_models
+from ..models import catalog
 from ..models import connection as conn_mod
 from ..models.base import AgentRequest, AgentResult, ModelError
-from ..tools import testcmd
-from ..tools.agent_tools import command_env
+from ..models.stream import DeltaThrottle
+from ..rules import checks as rule_checks
+from .findings import REVIEWERS, blocking, nonblocking, unique
+from .findings import key as finding_key
+from . import finding_decisions, security_actions
+from ..tools import git, guard, mcp, testcmd
+from ..tools.agent_tools import ToolBox, command_env
 from ..workflows.model import Loop, Step, Workflow
+from . import container
+from . import agent_knowledge, clarify, guard_ctx, init_gates, markers, prompts, project_shape, run_mode, spec_check, stack_setup, stacks
 from . import blockers as push_gates
 from . import choices as choices_mod
-from . import (
-    container,
-    doc_history,
-    flow_actions,
-    kept_skips,
-    project_shape,
-    review_config,
-    run_mode,
-    stack_setup,
-    test_scope,
-    thread_models,
-)
-from . import pending as pending_mod
-from . import ship as ship_mod
-from .actions import run_action
+from . import flow_actions
+from . import side_usage
+from .gate_state import deep_gates
 from .compiler_agent import AgentMixin
 from .compiler_code import CodeMixin
 from .compiler_findings import FindingsMixin
 from .compiler_gates import GateMixin
-from .gate_state import deep_gates
+from . import tools as tool_runner
+from . import memory as memory_mod
+from . import ship as ship_mod
+from . import suite_failure
+from .actions import ActionInput, ActionResult, revert_manifests, run_action
 from .state import FlowState, ThreadContext, merge_unlocks, normalize_unlocks
 
 log = logging.getLogger(__name__)
@@ -919,7 +925,7 @@ class Compiler(AgentMixin, FindingsMixin, CodeMixin, GateMixin):
             yes, note = r.ok, r.note
         elif step.agent:
             res, _m, _tb = await self._run_agent(state, step, step.agent, 0)
-            yes = not re.match(r"no(?![\w-])", res.text.strip(), flags=re.IGNORECASE)      # the word "no", not "Nothing blocks"
+            yes = not re.match(r"no(?![\w-])", res.text.strip(), flags=re.I)      # the word "no", not "Nothing blocks"
             note = res.text.strip()[:160]
         if step.rounds:
             return self._branch_rounds(i, step, state, yes, note)

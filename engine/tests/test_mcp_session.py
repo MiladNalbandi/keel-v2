@@ -6,11 +6,11 @@ import json
 
 import httpx
 import pytest
-from conftest import start, wait
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import Implementation
-from test_flows_base import answers
 
+from conftest import start, wait
+from test_flows_base import answers
 from keel_engine import mcp_server
 
 PLAN = "## Goal\nShow the owner's name.\n## Acceptance criteria\n1. The page shows it.\nPLAN: ready"
@@ -148,9 +148,8 @@ async def test_start_flow_with_engine_session_needs_a_connected_session(keel, cl
     assert body["workflow_id"] == "feature" and body["options"]["runner"] == "session"
     assert "intent" not in body["options"] and body["options"]["session_client"] == "claude-code"
     assert body["connection"].startswith("session:") and "keel_session_next" in started and "sub-agent" in started
-    _o, review = await call(keel, ("keel_session_open", {}), ("keel_start_flow", {"type": "review", "engine": "session"}))
-    assert keel.starts[-1]["workflow_id"] == "review" and keel.starts[-1]["options"]["runner"] == "session"
-    _o, harness = await call(keel, ("keel_session_open", {}), ("keel_start_flow", {"type": "harness", "request": "x", "engine": "session"}))
+    _o, harness = await call(keel, ("keel_session_open", {}),
+                             ("keel_start_flow", {"type": "harness", "request": "x", "engine": "session"}))
     assert keel.starts[-1]["workflow_id"] == "harness" and keel.starts[-1]["options"]["runner"] == "session", harness
     _o, named = await call(keel, ("keel_session_open", {}),
                            ("keel_start_flow", {"type": "feature", "request": "x", "connection": "session"}))

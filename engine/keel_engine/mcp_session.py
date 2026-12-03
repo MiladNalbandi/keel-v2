@@ -13,9 +13,9 @@ One session id per MCP server process (one process per client: `keel2 mcp`), kep
 from __future__ import annotations
 
 import secrets
+
 import time
-from collections.abc import Callable
-from typing import Any
+from typing import Any, Callable
 
 from .mcp_api import ApiError, KeelApi, _project, client_folder
 

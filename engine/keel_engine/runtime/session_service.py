@@ -395,5 +395,5 @@ async def watch(engine) -> None:
             await check_gone(engine)
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001 - the watcher never stops for one bad flow
             log.warning("the connected-session watcher failed once", exc_info=True)

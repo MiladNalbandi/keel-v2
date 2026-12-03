@@ -32,9 +32,9 @@ import functools
 import inspect
 import logging
 import os
+from pathlib import Path
 import sys
 import time
-from pathlib import Path
 from typing import Any, Literal
 
 import anyio
@@ -47,33 +47,13 @@ from . import mcp_ask as ask_mod
 from . import mcp_confirm as confirm_mod
 from . import mcp_gateway as gateway_mod
 from .addons import NAME
-from .mcp_api import (
-    ApiError,
-    KeelApi,
-    _flow,
-    _flow_of,
-    _project,
-    waiting_thread,
-)
-from .mcp_levels import (
-    CONFIRM,
-    CONFIRM_ACTIONS,
-    LEVELS,
-    RANK,
-    allowed,
-    level,
-    tool_level,
-)
-from .mcp_read import (
-    dashboard,
-    dashboard_url,
-    explain,
-    next_action,
-    projects,
-    read_gate,
-    status,
-    timeline,
-)
+from .mcp_api import (API_TIMEOUT, MCP_TOKEN_HEADER, ApiError, KeelApi, _clock, _flow, _flow_of, _n, _project, _when, cut, internal_token,
+                      waiting_thread)
+from .mcp_levels import (CONFIRM, CONFIRM_ACTIONS, LEVELS, MARKET_TOOLS, RANK, TOOLS, _Names, allowed, level, part_tools,
+                         tool_level, write_mode)
+from .mcp_read import (BUCKET_TEXT, BUCKETS, DASHBOARD_VIEWS, GATE_PAGE, ORDER_FROM, STATUS_DETAIL, TIMELINE_FILTERS, _choice_lines,
+                       _choice_lines_at, _flow_name, _waiting_lines, dashboard, dashboard_url, explain, next_action, plain_lines,
+                       projects, read_gate, read_gate_hint, status, timeline)
 
 log = logging.getLogger("keel.mcp")
 START_WAIT = 0          # 0.18.64 keel_start_flow answers at once (it waited 20 s for the first gate); `wait` asks for it
@@ -671,15 +651,15 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
     from mcp.server.fastmcp import FastMCP
     from mcp.types import ToolAnnotations
 
-    from . import mcp_create as create
-    from . import mcp_diag as diag
-    from . import mcp_docs as docs
-    from . import mcp_flows as flows_mod
-    from . import mcp_models as mm
     from . import mcp_more as more
+    from . import mcp_tui as tui
+    from . import mcp_create as create
+    from . import mcp_models as mm
     from . import mcp_skills as sk
     from . import mcp_stacks as stk
-    from . import mcp_tui as tui
+    from . import mcp_flows as flows_mod
+    from . import mcp_docs as docs
+    from . import mcp_diag as diag
 
     api = api or KeelApi()
     tokens = confirm_mod.Tokens()          # 0.18.64 the confirm tokens this server gave (mcp_confirm.py)
@@ -741,7 +721,7 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
             return fn(*a, **kw)
         except ApiError as exc:
             return f"keel: {exc}"
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 0.18.28 one tool's bug is its answer, never the server's end
             log.warning("keel mcp: %s failed", getattr(fn, "__name__", fn), exc_info=True)
             return f"keel: {getattr(fn, '__name__', 'the tool')} failed ({type(exc).__name__}: {str(exc)[:300]})."
 
@@ -776,7 +756,7 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         if precheck is not None:
             try:
                 got = await anyio.to_thread.run_sync(lambda: precheck(*a, **kw))
-            except Exception:
+            except Exception:  # noqa: BLE001 - a precheck that fails itself never allows: keel asks as before
                 log.info("keel mcp: the precheck of %s failed", name, exc_info=True)
                 got = None
             if isinstance(got, str) and got:
@@ -798,7 +778,7 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
                 return fn(*a, **kw)
             except ApiError as exc:
                 return confirm_mod.spent_text(what, str(exc))
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 log.warning("keel mcp: %s failed", name, exc_info=True)
                 return confirm_mod.spent_text(what, f"{type(exc).__name__}: {str(exc)[:300]}")
 
@@ -855,7 +835,7 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         else:
             try:
                 res = await ctx.elicit(message=f"keel: {what}?", schema=Confirm)
-            except Exception:
+            except Exception:  # noqa: BLE001 - a client that says it has forms and then shows none: the token way
                 log.info("keel mcp: the client's form failed for %s", name, exc_info=True)
                 return await anyio.to_thread.run_sync(inbox)
             if res.action != "accept" or not getattr(res.data, "confirm", False):
@@ -1117,6 +1097,7 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         (keel_status, keel_flows; keel_read_gate and keel_answer when it waits); wait: up to that many seconds (at most
         60) for the flow to reach its first gate before answering."""
         if not type:
+            from . import mcp_flows
             return guard(startable, api, project)
         return await act(ctx, "keel_start_flow", f"start a {type} flow", start_flow, api, type, idea, project,
                          time.sleep, wait, allow_fake, title, request, ticket, pr, inputs, run_mode,
