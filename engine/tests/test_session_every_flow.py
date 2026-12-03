@@ -39,10 +39,11 @@ def no_model(monkeypatch):
 def orders(client, sid, n, timeout=20):
     """keel_session_next until n agent orders wait (the step publishes them while the flow runs)."""
     deadline = time.time() + timeout
+    got: list[dict] = []
     while True:
         r = client.post(f"/sessions/{sid}/next")
         assert r.status_code == 200, r.text
-        got = [o for o in r.json()["orders"] if o.get("kind") == "agent"]
+        got += [o for o in r.json()["orders"] if o.get("kind") == "agent"]      # each order goes out once
         if len(got) >= n or time.time() > deadline:
             return got
         time.sleep(0.05)
@@ -63,6 +64,10 @@ def test_every_agent_step_of_any_flow_is_a_work_order_for_the_session(client, re
     assert all(o["read_only"] and o["flow"] == tid and o["step_name"] == "look at the code" for o in two)
     assert "VERDICT: ok" in two[0]["instructions"] and two[0]["role"]          # the agent's role prompt goes along
     assert client.get(f"/threads/{tid}").json()["status"] == "running"        # no gate while the session works
+    # each order goes out once: the next poll only names them; again=true hands them out again
+    later = client.post(f"/sessions/{sid}/next").json()
+    assert later["orders"] == [] and {p["id"] for p in later["pending"]} == {o["id"] for o in two}
+    assert {o["id"] for o in client.post(f"/sessions/{sid}/next?again=true").json()["orders"]} == {o["id"] for o in two}
     # a report for an order that is not this flow's, or from another session, is refused
     other = open_session(client, "codex")
     assert done(client, other, tid, two[0]["id"], "x").status_code == 409

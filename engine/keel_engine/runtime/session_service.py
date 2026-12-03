@@ -186,7 +186,7 @@ def check_start(engine, project: str, conn: dict) -> dict:
     return out
 
 
-async def next_order(engine, sid: str, secret: str | None = None) -> dict:
+async def next_order(engine, sid: str, secret: str | None = None, again: bool = False) -> dict:
     """The heartbeat of a waiting session, and its next work order: the one it took already, else the oldest one of
     its project that no other connected session took. #267 a flow bound to a session hands its orders to that session
     only (never taken over by another one)."""
@@ -206,16 +206,21 @@ async def next_order(engine, sid: str, secret: str | None = None) -> dict:
         found = w
         break
     # #322 every agent work order of the flows bound to this session (runtime/session_runner.py): all at once, so the
-    # session can run their sub-agents side by side
-    tasks = sorted((t for t in h.tasks.values() if t.session == s.id), key=lambda t: t.since)
+    # session can run their sub-agents side by side. Each goes out once: the ones handed out before and not reported
+    # yet are only named (`pending`), so a session never starts the same sub-agent twice; `again` hands them out again
+    # (a session that lost them, e.g. after its own restart).
+    mine = sorted((t for t in h.tasks.values() if t.session == s.id), key=lambda t: t.since)
+    tasks = mine if again else [t for t in mine if t.claimed != s.id]
+    pending = [{"id": t.id, "flow": t.tid, "agent": t.order.get("agent"), "waiting_since": sessions.iso(t.since)}
+               for t in mine if t not in tasks]
     for t in tasks:
         t.claimed = s.id
     more = [{**t.order, "waiting_since": sessions.iso(t.since)} for t in tasks]
     if found:
         found.claimed = s.id
         first = order_view(found)
-        return {"session": s.view(), "order": first, "orders": [first, *more]}
-    return {"session": s.view(), "order": more[0] if more else None, "orders": more}
+        return {"session": s.view(), "order": first, "orders": [first, *more], "pending": pending}
+    return {"session": s.view(), "order": more[0] if more else None, "orders": more, "pending": pending}
 
 
 async def _waiting_for(engine, tid: str, sid: str, want: tuple[str, ...],

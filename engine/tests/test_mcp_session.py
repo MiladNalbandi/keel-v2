@@ -165,6 +165,8 @@ def test_the_work_order_text_names_the_plan_notes_and_failure():
     assert "keel → session: fix the failing tests" in text and "keel_session_done(flow=\"t1\"" in text
     assert "## The approved plan" in text and "E assert 2 == 3" in text and "(branch keel/owner)" in text
     assert "Nothing yet" in mcp_session.nothing_yet(240)
+    held = mcp_session.nothing_yet(60, [{"id": "t1:aa", "agent": "explorer"}])
+    assert "explorer (order t1:aa)" in held and "Do not start them again" in held and "again=true" in held
 
 
 def test_agent_work_orders_come_together_and_name_their_sub_agent():

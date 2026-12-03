@@ -215,7 +215,7 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
   useEffect(() => {
     if (follow && cap === capDefault) setCap(follow.cap);
   }, [follow?.cap]); // eslint-disable-line react-hooks/exhaustive-deps
-  const low = est && parseTokens(cap) > 0 && parseTokens(cap) < est.high;
+  const low = !bySession && est && parseTokens(cap) > 0 && parseTokens(cap) < est.high;
 
   // keel 0.18.12 the sizes: the flows from quick to feature that this project has, each with its estimate, and the one
   // that fits the words (the person still picks; a flow that is not a size, a review say, hides the row)
@@ -497,8 +497,8 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
       </div>}
       {bySession ? (
         <div className="wbar" role="note" data-testid="sf-session-note">
-          <span>The plan and the build are done by <b>{pickedPresence?.client ?? "the connected session"}</b>, your connected session. keel's own agents run only if you
-            choose “Run this step on keel's harness” for a step.</span>
+          <span>{wid === "harness" ? "The plan and the build are" : "Every agent step is"} done by <b>{pickedPresence?.client ?? "the connected session"}</b>, your
+            connected session{wid === "harness" ? "" : ", one sub-agent per keel agent"}. keel's own agents run only if you choose another connection for a step.</span>
         </div>
       ) : shown && (
         <div className={shown.provider === "fake" && !isDemo ? "wbar warn" : "wbar"} role="note">
@@ -510,7 +510,9 @@ export function StartFlowDrawer({ onClose, workflowId, projectId, title: title0,
       )}
       <div className="est-box" aria-live="polite">
         <span className="lab">Before you start</span>
-        {estErr ? <span className="sub">No estimate: {estErr.message}{estErr.hint ? ` ${estErr.hint}` : ""}</span> : !est ? <span className="sub loading">Estimating…</span> : (
+        {bySession ? (
+          <span className="sub" data-testid="sf-est-session">No keel tokens: your connected session does the work on its own plan (its app counts what it uses).</span>
+        ) : estErr ? <span className="sub">No estimate: {estErr.message}{estErr.hint ? ` ${estErr.hint}` : ""}</span> : !est ? <span className="sub loading">Estimating…</span> : (
           <>
             <div className="est-big">
               <span className="num">{kfmt(est.tokens)}</span>

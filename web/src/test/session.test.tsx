@@ -70,7 +70,8 @@ describe("Start a flow: Run with (0.29)", () => {
     await waitFor(() => expect(within(run).getByRole("option", { name: "Connected session · claude-code (s-1)" })).toBeEnabled());
     await user.selectOptions(run, "session:s-1");
     expect(within(d).getByTestId("sf-session")).toHaveTextContent(/claude-code connected since \d\d:\d\d · last seen 4 s ago/);
-    expect(within(d).getByTestId("sf-session-note")).toHaveTextContent("done by claude-code");
+    expect(within(d).getByTestId("sf-session-note")).toHaveTextContent("The plan and the build are done by claude-code");
+    expect(within(d).getByTestId("sf-est-session")).toHaveTextContent("No keel tokens");
     await user.type(within(d).getByLabelText("What to build"), "Show each owner's name on the pet page");
     await user.click(within(d).getByRole("button", { name: "Start flow" }));
     await waitFor(() => expect(starts()).toHaveLength(1));
@@ -109,6 +110,7 @@ describe("Start a flow: Run with (0.29)", () => {
     expect(within(d).getByLabelText("Run with")).toHaveValue("session:s-1");
     expect(within(d).queryByTestId("sf-session-mismatch")).toBeNull();
     expect(within(d).getByTestId("sf-session")).toHaveTextContent("every agent step of this init flow, each as a sub-agent");
+    expect(within(d).getByTestId("sf-session-note")).toHaveTextContent("Every agent step is done by claude-code, your connected session, one sub-agent per keel agent");
     await user.selectOptions(within(d).getByLabelText("Workflow"), "harness");
     expect(within(d).getByLabelText("Run with")).toHaveValue("session:s-1");
     expect(within(d).queryByTestId("sf-session-mismatch")).toBeNull();

@@ -1690,25 +1690,27 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         return await anyio.to_thread.run_sync(lambda: guard(sess.open_session, mine, project, client, session_state))
 
     @reg(rw)
-    async def keel_session_next(project: str | None = None, wait: int = sess.NEXT_WAIT, ctx: Context | None = None) -> str:
+    async def keel_session_next(project: str | None = None, wait: int = sess.NEXT_WAIT, again: bool = False,
+                                ctx: Context | None = None) -> str:
         """Wait for keel's next work orders for this connected session and return them: plan this, build the plan, fix
         the failing tests, or (#322, any flow) run one of keel's agents as your sub-agent, with the full instructions (the request, the approved plan, the person's notes, keel's
         failing test output) and the flow id to report on. It waits up to `wait` seconds (default 240, at most 600)
         and calls keel every few seconds meanwhile, which keeps this session connected; "Nothing yet" means call it
-        again. Opens the session first when keel_session_open was not called (or keel restarted)."""
+        again. Opens the session first when keel_session_open was not called (or keel restarted). Each work order goes
+        out once (#322); again=true hands out the ones you got and did not report yet."""
         mine, client = _as(ctx, "keel_session_next")
         wait_s = max(0, min(int(wait if wait is not None else sess.NEXT_WAIT), sess.NEXT_WAIT_MAX))
         deadline = time.monotonic() + wait_s
         n = 0
         while True:
             try:
-                orders = await anyio.to_thread.run_sync(lambda: sess.poll_all(mine, project, client, session_state))
+                orders = await anyio.to_thread.run_sync(lambda: sess.poll_all(mine, project, client, session_state, again))
             except ApiError as exc:
                 return f"keel: {exc}"
             if orders:
                 return sess.orders_text(orders)
             if time.monotonic() >= deadline:
-                return sess.nothing_yet(wait_s)
+                return sess.nothing_yet(wait_s, session_state.get("pending"))
             n += 1
             if ctx is not None:
                 try:

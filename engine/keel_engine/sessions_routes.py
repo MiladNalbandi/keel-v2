@@ -56,8 +56,8 @@ async def post_open(body: Open, request: Request):
 
 
 @router.post("/sessions/{sid}/next")
-async def post_next(sid: str, request: Request):
-    return await session_service.next_order(_engine(request), sid, request.headers.get(SECRET))
+async def post_next(sid: str, request: Request, again: bool = False):
+    return await session_service.next_order(_engine(request), sid, request.headers.get(SECRET), again)
 
 
 @router.post("/sessions/flows/{tid}/plan")

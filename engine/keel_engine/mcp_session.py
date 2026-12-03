@@ -78,17 +78,20 @@ def _session(api: KeelApi, project: str | None, client: str | None, state: dict)
     return state["id"]
 
 
-def poll_all(api: KeelApi, project: str | None, client: str | None, state: dict) -> list[dict]:
-    """One call: the heartbeat and every work order that waits for this session (#322: the agent orders of a step that
-    runs several agents come together). keel restarted: open again, once."""
+def poll_all(api: KeelApi, project: str | None, client: str | None, state: dict, again: bool = False) -> list[dict]:
+    """One call: the heartbeat and every new work order for this session (#322: the agent orders of a step that runs
+    several agents come together; each goes out once, `again` hands out the unreported ones again). The ones handed out
+    before and not reported yet go to state["pending"]. keel restarted: open again, once."""
     sid = _session(api, project, client, state)
+    path = "/next?again=true" if again else "/next"
     try:
-        got = api.post(f"/sessions/{sid}/next", {}) or {}
+        got = api.post(f"/sessions/{sid}{path}", {}) or {}
     except ApiError as exc:
         if exc.status != 404:
             raise
         _open(api, state.get("project") or project, client, state)
-        got = api.post(f"/sessions/{state['id']}/next", {}) or {}
+        got = api.post(f"/sessions/{state['id']}{path}", {}) or {}
+    state["pending"] = list(got.get("pending") or [])
     orders = got.get("orders")
     if orders is None:                       # an older engine: one order
         orders = [got["order"]] if got.get("order") else []
@@ -110,13 +113,18 @@ def next_order(api: KeelApi, project: str | None, client: str | None, state: dic
         if orders:
             return orders_text(orders)
         if clock() >= deadline:
-            return nothing_yet(wait)
+            return nothing_yet(wait, state.get("pending"))
         sleep(POLL)
 
 
-def nothing_yet(wait: float) -> str:
-    return (f"Nothing yet: no work order came in {int(wait)} s. Call keel_session_next again (you stay connected while "
-            "you do).")
+def nothing_yet(wait: float, pending: list[dict] | None = None) -> str:
+    out = (f"Nothing yet: no new work order came in {int(wait)} s. Call keel_session_next again (you stay connected "
+           "while you do).")
+    if pending:
+        out += (" Still waiting for your report on: " + ", ".join(f"{p.get('agent')} (order {p.get('id')})" for p in pending)
+                + ". Do not start them again: report each with keel_session_done(flow, order=..., summary=...) when its "
+                "sub-agent answers. Lost them? keel_session_next(again=true) hands them out again.")
+    return out
 
 
 def orders_text(orders: list[dict]) -> str:
