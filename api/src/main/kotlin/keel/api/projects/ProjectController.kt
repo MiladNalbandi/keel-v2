@@ -15,11 +15,18 @@ data class RegisterProject(val root: String = "", val name: String? = null)
 /** v0.15.7 many folders at once; `names` gives some of them a name (by their path as sent). */
 data class RegisterProjects(val roots: List<String> = emptyList(), val names: Map<String, String> = emptyMap())
 
+/** #246 phase 4d the export switch: "export" (config and rules in the repo) or "store". */
+data class StorageSwitch(val mode: String = "")
+
 data class BulkAdded(val added: List<Project>, val skipped: List<Skipped>)
 
 @RestController
 @RequestMapping("/api/projects")
-class ProjectController(private val projects: ProjectService, private val hub: EventHub) {
+class ProjectController(
+    private val projects: ProjectService,
+    private val hub: EventHub,
+    private val export: StorageExport,
+) {
 
     @GetMapping
     fun list(): List<Project> = projects.rows().map { projects.view(it) }
@@ -51,6 +58,15 @@ class ProjectController(private val projects: ProjectService, private val hub: E
         projects.remove(pid)
         hub.publish(null, "project.changed", mapOf("id" to pid))
         return mapOf("ok" to true, "id" to pid)
+    }
+
+    /** #246 phase 4d the export switch (Settings › General › Where these are saved). */
+    @PostMapping("/{pid}/storage")
+    fun storage(@PathVariable pid: String, @RequestBody body: StorageSwitch): Project {
+        export.switch(pid, body.mode.trim())
+        val view = projects.view(projects.require(pid))
+        hub.publish(pid, "project.changed", view)
+        return view
     }
 
     // the index status and its rebuild (/{pid}/index, /{pid}/index/rebuild) are the Graph plugin's (plugins/graph)

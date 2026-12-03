@@ -245,3 +245,38 @@ def test_a_flow_document_of_a_store_project_is_written_into_the_store(tmp_path):
     assert flow_doc.inside(str(root), ".keel/worktrees/x/a.md") is None
     legacy = tmp_path / "blog"
     assert flow_doc.write(str(legacy), ".keel/specs/a.md", "x") == legacy / ".keel" / "specs" / "a.md"
+
+
+# ------------------------------------------------------------------ export (#246 phase 4d)
+
+
+def test_export_keeps_config_and_rules_in_the_repo_and_the_rest_in_the_store(tmp_path):
+    projects.load(rows(tmp_path, team="export"))
+    root = tmp_path / "team"
+    hit = projects.of(root)
+    store = Path(os.environ["KEEL_DATA"]).resolve() / "projects" / "team"
+    assert hit.store == store and hit.worktrees == tmp_path / "wt-home" / "team"
+    assert layout.keel_file(root, ".keel/config.yml") == root / ".keel" / "config.yml"
+    assert layout.keel_file(root, ".keel/rules/a.yaml") == root / ".keel" / "rules" / "a.yaml"
+    assert layout.keel_file(root, ".keel/specs/x.md") == store / "docs" / "specs" / "x.md"
+    assert layout.keel_file(root, ".keel/state.json") == store / "private" / "state.json"
+    assert layout.agent_path(root, ".keel/config.yml") == ".keel/config.yml"
+    assert worktrees.base(root) == tmp_path / "wt-home" / "team"
+
+
+def test_export_reads_config_from_the_main_folder_in_a_worktree(tmp_path):
+    projects.load(rows(tmp_path, team="export"))
+    wt = tmp_path / "wt-home" / "team" / "flow-1"
+    wt.mkdir(parents=True)
+    assert layout.keel_file(wt, ".keel/config.yml") == tmp_path / "team" / ".keel" / "config.yml"
+
+
+def test_hide_writes_no_exclude_line_for_an_export_project(tmp_path):
+    import subprocess
+
+    projects.load(rows(tmp_path, team="export"))
+    root = tmp_path / "team"
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    assert layout.hide(root) is False
+    exclude = root / ".git" / "info" / "exclude"
+    assert "/.keel" not in (exclude.read_text() if exclude.exists() else "")

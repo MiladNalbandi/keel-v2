@@ -109,8 +109,8 @@ def _store_hint(root: str, rel: str) -> str | None:
         hit = projects.of(root)
     except Exception:  # noqa: BLE001 - no answer: as before
         return None
-    if hit is None or hit.mode != "store":
-        return None
+    if hit is None or not projects.stored(hit.mode) or projects.in_repo(hit.mode, rel):
+        return None                                 # export's config and rules: in the repo, the rule guard decides
     from . import rules
 
     if any(r.search(rel) for r in rules.RULE_FILES):

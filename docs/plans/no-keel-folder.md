@@ -67,7 +67,14 @@ Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engi
     store, keeps the old `.keel` and asks the second question (kind `storage-cleanup`: delete / deny). "delete"
     removes `.keel` (a link: only the link), keel's `.codegraph` and keel's `.git/info/exclude` lines, then
     `git worktree prune`. The web's generic approval card shows both. The `legacy-keel` e2e journey comes with 4e.
-  - 4d: export switch (store ↔ export) + the `export` e2e journey.
+  - 4d: `export` is a store project whose `.keel/config.yml` and `.keel/rules/` stay in the project folder (engine
+    `projects.stored`/`in_repo`, api `ProjectService.stored`, `Layout.exportLookup`; read from the main folder also in
+    a flow worktree; no exclude line, so the team commits them). The switch (api `projects/StorageExport.kt`,
+    `POST /api/projects/{id}/storage {mode}`, Settings › General › Where these are saved): on copies them from the
+    store into `.keel/` (a copy the repo has wins); off copies them back and asks (kind `storage-unexport`) before
+    deleting them from the project. The same route moves a legacy project into the store (the `storage-move`
+    question's action, also after a "no"; its waiting question ends). Same guards as 4c (no flow running or waiting,
+    no flow start meanwhile). e2e journey J30 (`e2e/daily/tests/57-storage-export.spec.ts`).
   - 4e: README / GUIDE / layout docs, `content/agents` texts, the `no-keel-files` e2e journey, and the flip:
     `KEEL_STORAGE_DEFAULT=store` by default. Release.
 When the build starts, the tasks below are tracked as an OpenSpec change `no-keel-folder`.

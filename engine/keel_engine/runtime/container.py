@@ -318,7 +318,7 @@ def _sees_worktrees(root: str, src: str) -> bool:
     if real == base or real.startswith(base + os.sep):
         return True
     home = projects.worktrees_home()
-    return home is not None and projects.mode_of(root) == "store" and real == os.path.realpath(str(home))
+    return home is not None and projects.stored(projects.mode_of(root)) and real == os.path.realpath(str(home))
 
 
 def worktree_fit(root: str) -> dict:

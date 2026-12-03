@@ -501,3 +501,45 @@ describe("Settings › Models & keys: the models", () => {
     );
   });
 });
+
+describe("Settings › General › Where these are saved: the export switch (#246 phase 4d)", () => {
+  it("a project in keel's storage can keep config and rules in the repo; a legacy project has no switch", async () => {
+    const user = userEvent.setup();
+    db.projects[0] = { ...db.projects[0], storage: "store", store: "/data/projects/ludus-engine" };
+    let sent: unknown = null;
+    server.use(
+      http.post("/api/projects/:pid/storage", async ({ request }) => {
+        sent = await request.json();
+        db.projects[0] = { ...db.projects[0], storage: "export" };
+        return HttpResponse.json(db.projects[0]);
+      }),
+    );
+    open("#/settings/general/ludus-engine");
+    await user.click(await fold("Where these are saved"));
+    expect(await screen.findByText(/in keel's storage ·/)).toBeInTheDocument();
+    await user.click(screen.getByTestId("export-switch"));
+    await waitFor(() => expect(sent).toEqual({ mode: "export" }));
+    expect(await screen.findByText(/in the project folder ·/)).toBeInTheDocument();
+  });
+
+  it("a legacy project shows no export switch, but a Move into keel's storage", async () => {
+    const user = userEvent.setup();
+    db.projects[0] = { ...db.projects[0], storage: "legacy", store: null };
+    let sent: unknown = null;
+    server.use(
+      http.post("/api/projects/:pid/storage", async ({ request }) => {
+        sent = await request.json();
+        db.projects[0] = { ...db.projects[0], storage: "store" };
+        return HttpResponse.json(db.projects[0]);
+      }),
+    );
+    open("#/settings/general/ludus-engine");
+    await user.click(await fold("Where these are saved"));
+    await screen.findByText(/in the project folder ·/);
+    expect(screen.queryByTestId("export-switch")).toBeNull();
+    await user.click(screen.getByTestId("move-to-storage"));
+    await waitFor(() => expect(sent).toEqual({ mode: "store" }));
+    expect(await screen.findByText(/The Inbox asks about the old .keel folder/)).toBeInTheDocument();
+    expect(await screen.findByTestId("export-switch")).toBeInTheDocument();
+  });
+});

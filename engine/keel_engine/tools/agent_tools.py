@@ -260,12 +260,14 @@ class ToolBox:
             hit = projects.of(self.root)
         except Exception:  # noqa: BLE001 - no answer: the project folder as before
             return None
-        if hit is None or hit.mode != "store" or hit.store is None:
+        if hit is None or not projects.stored(hit.mode) or hit.store is None:
             return None
         root = os.path.normpath(os.path.abspath(self.root))
         whole = os.path.normpath(p if p.is_absolute() else os.path.join(root, p))
         if whole == root + os.sep + ".keel" or whole.startswith(root + os.sep + ".keel" + os.sep):
             rel = os.path.relpath(whole, root).replace(os.sep, "/")      # .keel/specs/../specs/x.md → .keel/specs/x.md
+            if projects.in_repo(hit.mode, rel):
+                return None                                         # export: config and rules are in the repo
             f = layout.project_file_or_none(self.root, rel) if rel != ".keel" else None
             if f is None:
                 return False                                        # .keel itself, .keel/worktrees/…: not keel's files

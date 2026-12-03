@@ -29,8 +29,8 @@ class ProjectStorageApiTest : ApiTest() {
         assertThat(listed["storage"].asText()).isEqualTo("store")
         assertThat(listed["store"].asText()).endsWith("/projects/$pid")
 
-        service.setStorage(pid, "export")
-        assertThat(get("/api/projects/$pid").json()["store"].isNull).isTrue()
+        service.setStorage(pid, "export")                                   // #246 4d: export has a store too
+        assertThat(get("/api/projects/$pid").json()["store"].asText()).endsWith("/projects/$pid")
         assertThatThrownBy { service.setStorage(pid, "cloud") }.hasMessageContaining("No storage mode")
     }
 

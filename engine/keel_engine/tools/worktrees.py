@@ -36,7 +36,7 @@ def base(root: str) -> Path:
     from .. import projects
 
     hit = projects.of(root)
-    if hit is not None and hit.mode == "store":
+    if hit is not None and projects.stored(hit.mode):
         return hit.worktrees
     return Path(root) / DIR
 
@@ -73,7 +73,7 @@ def project_of(path: str | Path) -> str | None:
     home = _parts(str(where).rstrip("/"))
     if len(parts) >= len(home) + 2 and parts[:len(home)] == home and parts[len(home)] and parts[len(home) + 1]:
         hit = projects.by_id(parts[len(home)])
-        if hit is not None and hit.mode == "store":
+        if hit is not None and projects.stored(hit.mode):
             return hit.root
     return None
 
@@ -113,7 +113,7 @@ def seed_keel_files(root: str, wt: Path) -> list[str]:
     of .keel/docs/knowledge) has none of them, and the knowledge check there said every section was missing."""
     from .. import layout, projects
 
-    if projects.mode_of(root) == "store":       # #246: every worktree reads the project's store, nothing to copy
+    if projects.stored(projects.mode_of(root)):  # #246: every worktree reads the project's store, nothing to copy
         return []
     lay = layout.resolve(root)
     r = Path(root)
@@ -159,7 +159,7 @@ def keep_keel_files(root: str, wt: Path) -> list[str]:
     0.18.64 layout repo: only the ones git ignores there (the branch's .gitignore); the rest belong to the branch."""
     from .. import layout, projects
 
-    if projects.mode_of(root) == "store":       # #246: the flow wrote them into the project's store already
+    if projects.stored(projects.mode_of(root)):  # #246: the flow wrote them into the project's store already
         return []
     lay = layout.resolve(root)
 

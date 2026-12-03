@@ -55,6 +55,9 @@ data class Layout(
         /** #246 the parts of .keel/ agents may read and write in a store (engine layout.STORE_DOCS); the rest is private. */
         val STORE_DOCS = setOf("specs", "knowledge", "adr", "RUNNING.md", "CLAUDE.md", "hunts", "hunt", "chats", "docs")
 
+        /** #246 phase 4d export: the parts of .keel/ that stay in the repo (engine projects.IN_REPO). */
+        val IN_REPO = setOf("config.yml", "rules")
+
         /** #246 "docs" or "private": where a logical .keel/<name>/… path goes in a store. */
         fun storePart(logical: String): String {
             val parts = logical.replace('\\', '/').split('/')
@@ -64,10 +67,11 @@ data class Layout(
         /**
          * #246 the real file of [logical], a path as keel names it (.keel/specs/x.md, .keel/config.yml, …): in the
          * project ([root]/[logical]) when [store] is null (legacy, export), else in the store's docs/ or private/ part
-         * (engine layout.keel_file; keep the two in step). `..`, absolute paths, .keel/worktrees and links that leave
-         * the store are refused.
+         * (engine layout.keel_file; keep the two in step). Export ([repo] is the project folder): config.yml and rules/
+         * in [repo]/.keel/, the rest in the store. `..`, absolute paths, .keel/worktrees and links that leave the store
+         * are refused.
          */
-        fun keelFile(root: Path, logical: String, store: Path?): Path {
+        fun keelFile(root: Path, logical: String, store: Path?, repo: Path? = null): Path {
             val raw = logical.replace('\\', '/')
             val parts = raw.split('/')
             require(!raw.startsWith("/") && !raw.startsWith("~") && parts[0] == ".keel" && parts.drop(1).none { it in setOf("", ".", "..") }) {
@@ -75,6 +79,7 @@ data class Layout(
             }
             require(!(parts.size > 1 && parts[1] == "worktrees")) { "keel's flow worktrees are not keel files" }
             if (store == null) return parts.fold(root) { p, x -> p.resolve(x) }
+            if (repo != null && parts.size > 1 && parts[1] in IN_REPO) return parts.fold(repo) { p, x -> p.resolve(x) }
             val base = store.resolve(storePart(raw))
             val f = parts.drop(1).fold(base) { p, x -> p.resolve(x) }
             val real = realish(f)
@@ -91,8 +96,15 @@ data class Layout(
         @Volatile
         var storeLookup: (Path) -> Path? = { null }
 
+        /** #246 phase 4d the folder of the export project at [root] (its config and rules stay there), else null. */
+        @Volatile
+        var exportLookup: (Path) -> Path? = { null }
+
         /** [keelFile] for the project at [root], its store looked up (#246). */
-        fun keelFile(root: Path, logical: String): Path = keelFile(root, logical, storeLookup(root))
+        fun keelFile(root: Path, logical: String): Path {
+            val store = storeLookup(root) ?: return keelFile(root, logical, null)
+            return keelFile(root, logical, store, exportLookup(root))
+        }
 
         /**
          * #246 a path keel names relative to the project (docs/specs/x.md, CLAUDE.md, .keel/specs/x.md, a layout's

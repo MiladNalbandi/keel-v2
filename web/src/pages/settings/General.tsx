@@ -5,7 +5,7 @@
 // its section, a new section one more entry. The parts add theirs after keel's own (slot settings.section: Code Review
 // threads), then This browser and (in a project) Where these are saved.
 
-import { type ComponentType } from "react";
+import { type ComponentType, useState } from "react";
 import { api, errorParts, type Settings } from "../../api";
 import { refreshFeatures, useFeatures } from "../../addons";
 import { BaseBranchPanel } from "../../components/BaseBranch";
@@ -353,11 +353,15 @@ function ThisBrowser() {
   );
 }
 
-/** Where these are saved: the project's folder and branch, keel's database, the rule files. */
+/** Where these are saved: the project's folder and branch, keel's database, the rule files, and (#246 phase 4d) the
+ *  export switch of a project in keel's storage. */
 function WhereSaved({ pid }: SettingsSectionProps) {
   const { projects } = useApp();
   const p = projects.find((x) => x.id === pid);
+  const storage = p?.storage ?? "legacy";
+  const inRepo = storage !== "store";
   return (
+    <>
     <dl className="ss-dl">
       {p && (
         <>
@@ -372,10 +376,96 @@ function WhereSaved({ pid }: SettingsSectionProps) {
       <dt>keel's rules</dt>
       <dd>
         <span className="ss-mono">.keel/config.yml</span> and{" "}
-        <span className="ss-mono">.keel/rules/</span> ·{" "}
+        <span className="ss-mono">.keel/rules/</span>
+        {inRepo ? " in the project folder" : " in keel's storage"} ·{" "}
         <a href="#/rules">Rules</a>
       </dd>
+      {storage !== "legacy" && (
+        <>
+          <dt>keel's other files</dt>
+          <dd>
+            keel's storage (specs, knowledge, flow state), nothing in the project
+            {p?.store ? <span className="ss-mono"> · {p.store}</span> : null}
+          </dd>
+        </>
+      )}
     </dl>
+    {p && storage !== "legacy" && <ExportSwitch pid={p.id} on={storage === "export"} />}
+    {p && storage === "legacy" && p.storage && <MoveToStorage pid={p.id} />}
+    </>
+  );
+}
+
+/** #246 phase 4d: a project with its own .keel moves its files into keel's storage (the Inbox question's action). */
+function MoveToStorage({ pid }: { pid: string }) {
+  const { reloadProjects, toast } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<{ message: string; hint?: string } | null>(null);
+  const go = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.setStorage(pid, "store");
+      toast("Moved keel's files into its storage. The Inbox asks about the old .keel folder.");
+      await reloadProjects();
+    } catch (e) {
+      setErr(errorParts(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="ss-set" style={{ borderTop: "1px solid var(--border)" }}>
+      <div className="ss-set-l">
+        <b>Move keel's files out of the project</b>
+        <span className="ss-help">
+          keel copies this project's .keel folder into its own storage and uses it from there, so keel changes nothing
+          in the project. The old .keel stays until you say in the Inbox that it may be deleted.
+        </span>
+        {err && <ErrorBox error={err} />}
+      </div>
+      <div className="ss-set-c">
+        <button type="button" className="btn" disabled={busy} onClick={() => void go()} data-testid="move-to-storage">
+          Move
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** #246 phase 4d: config and rules in the repo (for the team to commit) or in keel's storage. */
+function ExportSwitch({ pid, on }: { pid: string; on: boolean }) {
+  const { reloadProjects } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<{ message: string; hint?: string } | null>(null);
+  const flip = async (next: boolean) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.setStorage(pid, next ? "export" : "store");
+      await reloadProjects();
+    } catch (e) {
+      setErr(errorParts(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div style={{ borderTop: "1px solid var(--border)" }}>
+      <SwitchRow
+        on={on}
+        onChange={flip}
+        disabled={busy}
+        testId="export-switch"
+        title="Keep config and rules in the repo"
+        help={
+          on
+            ? "On: keel reads .keel/config.yml and .keel/rules/ from the project folder, so your team can commit them. Off copies them back into keel's storage and asks in the Inbox before deleting them from the folder."
+            : "Off (default): keel changes nothing in the project. On: keel writes .keel/config.yml and .keel/rules/ into the project folder (a copy the repo has already wins) and reads them from there, so your team can commit them."
+        }
+      />
+      {err && <ErrorBox error={err} />}
+    </div>
   );
 }
 

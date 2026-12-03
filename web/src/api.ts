@@ -411,6 +411,11 @@ export type Project = {
   flows?: number;
   /** keel 0.18.55 keel knows this project (it has a .keel/config.yml; the init flow writes it). Missing from an older keel. */
   configured?: boolean;
+  /** #246 where keel keeps this project's files: its own .keel (legacy), keel's storage (store), or keel's storage with
+   *  config and rules in the repo's .keel (export). Missing from an older keel. */
+  storage?: "legacy" | "store" | "export";
+  /** #246 the project's folder in keel's storage (store, export) */
+  store?: string | null;
 };
 
 // v0.15.7 Add projects from your folders (GET /api/folders, GET /api/folders/browse, POST /api/projects/bulk)
@@ -1260,6 +1265,8 @@ export const api = {
   // projects
   projects: () => get<Project[]>("/projects"),
   addProject: (root: string, name?: string) => post<Project>("/projects", { root, name }),
+  /** #246 phase 4d the export switch: config and rules in the repo's .keel (export) or in keel's storage (store) */
+  setStorage: (pid: string, mode: "export" | "store") => post<Project>(`/projects/${e(pid)}/storage`, { mode }),
   /** v0.15.7 the folders keel may look in, and the git repos inside them */
   folders: () => get<Folders>("/folders"),
   /** v0.15.7 one folder's sub folders (403 outside the folders keel may look in) */
