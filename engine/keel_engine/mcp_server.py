@@ -93,12 +93,24 @@ def _the_session(api: KeelApi, project: str, connection: str | None, own: str | 
                    f"{names}>.")
 
 
+def agent_work(api: KeelApi, project: str) -> str:
+    """#325 the project's setting for work a connected agent asks for: here (in its own session, the default) or keel
+    (keel runs it on the project's connection). An older api without the setting: here."""
+    try:
+        got = api.get(f"/projects/{project}/settings") or {}
+    except ApiError:
+        return "here"
+    eff = got.get("effective") if isinstance(got.get("effective"), dict) else got
+    return "keel" if str((eff or {}).get("agent_work") or "here") == "keel" else "here"
+
+
 def start_flow(api: KeelApi, type: str | None, idea: str | None, project: str | None = None, sleep=time.sleep,
                wait: float = START_WAIT, allow_fake: bool = False, title: str | None = None, request: str | None = None,
                ticket: str | None = None, pr: str | None = None, inputs: dict | None = None,
                run_mode: str | None = None, allow_dirty: bool = False, ignore: list[str] | None = None,
                force: bool = False, branch: str | None = None, base: str | None = None,
-               engine: str | None = None, connection: str | None = None, own_session: str | None = None) -> str:
+               engine: str | None = None, connection: str | None = None, own_session: str | None = None,
+               run: str | None = None) -> str:
     """Start a flow through the dashboard's own endpoint (POST /api/projects/{id}/flows): the same guard, budget, run
     mode and records as a flow started in the web app. It runs until its first human gate, like any flow. No type:
     the flows the project can start, each with what it is for and its inputs."""
@@ -147,6 +159,18 @@ def start_flow(api: KeelApi, type: str | None, idea: str | None, project: str | 
         if run_mode not in ("manual", "important", "auto", "readonly"):
             raise ApiError("run_mode is one of manual, important, auto, readonly.")
         body["run_mode"] = run_mode
+    # #325 a connected agent asks keel for work and names no engine or connection: the project's setting decides,
+    # here (the flow runs in this agent's own session) or keel (the project's connection). `run` overrides it.
+    here_note = ""
+    if not engine and not connection:
+        want = run or agent_work(api, p["id"])
+        if want == "here" and own_session:
+            engine = "session"
+            here_note = ("Runs here, in your own session (the project's setting; run='keel' lets keel run it on the "
+                         "project's connection while you go on).")
+        elif want == "here":
+            here_note = ("Runs on the project's connection: this agent has no keel session (call keel_session_open "
+                         "first to run work here).")
     if engine:
         # #101 flow: the flow asked for (the default); harness: the harness flow (one session plans, the person approves,
         # the same session builds) with what was asked for as its intent. No setting sends work there any more.
@@ -225,6 +249,8 @@ def start_flow(api: KeelApi, type: str | None, idea: str | None, project: str | 
     if (engine == "session" or str(body.get("connection") or "").startswith("session:")) and tid:
         out.append("Your connected session runs this flow: every agent step comes as a work order (run each as a "
                    "sub-agent). Call keel_session_next now for the first one.")
+    if here_note and tid:
+        out.append(here_note)
     if ignored:
         out.insert(0, "ignored on this computer (.git/info/exclude): " + ", ".join(ignored))
     if first:
@@ -1064,7 +1090,7 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
                               allow_dirty: bool = False, ignore: list[str] | None = None, force: bool = False,
                               branch: Literal["new", "continue"] | None = None, base: str | None = None, wait: int = 0,
                               engine: Literal["flow", "harness", "session"] | None = None, connection: str | None = None,
-                              ctx: Context | None = None) -> str:
+                              run: Literal["here", "keel"] | None = None, ctx: Context | None = None) -> str:
         """Start a keel flow on the project, as the dashboard's "Start a flow" does. No type: every flow the project can
         start (quick, small, implement, change, feature, fix, spike, clarify, review-pr, ...), one line each on what it is for
         and the inputs it reads. type: the workflow id; request (or idea): in your words what to build, fix or find out (a flow that builds
@@ -1088,6 +1114,9 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         runs the flow asked for on your own connected session (Claude Code, Copilot CLI, Codex, OpenCode): every agent
         step is a work order it runs as a sub-agent (call keel_session_open first, then keel_session_next for its work
         orders; keel keeps the gates, its tests and the commits).
+        run (#325): here runs the flow in your own session (you get its agent steps as work orders: keel_session_next);
+        keel runs it on the project's connection while you go on (check back with keel_status). With no engine and no
+        connection the project's setting decides (default here).
         connection: the one connection every step of the flow runs on (claude, codex, copilot, vertex, local:<server>,
         fake; with engine=session, session:<id>): no step ever runs on another one or on the fake model by itself.
         Default: the project default model's provider; with engine=session, this server's own session (or the project's
@@ -1099,9 +1128,21 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         if not type:
             from . import mcp_flows
             return guard(startable, api, project)
+        own = session_state.get("id")
+        if not own and not engine and not connection and run != "keel":
+            # #325 "do it here" (the default): this agent becomes keel's connected session for the flow, when the
+            # project's setting says here; an agent that cannot open one starts on the project's connection
+            try:
+                proj = (await anyio.to_thread.run_sync(lambda: _project(api, project)))["id"]
+                if run == "here" or await anyio.to_thread.run_sync(lambda: agent_work(api, proj)) == "here":
+                    mine, client = _as(ctx, "keel_start_flow")
+                    await anyio.to_thread.run_sync(lambda: sess._open(mine, proj, client, session_state))
+                    own = session_state.get("id")
+            except ApiError:
+                own = None
         return await act(ctx, "keel_start_flow", f"start a {type} flow", start_flow, api, type, idea, project,
                          time.sleep, wait, allow_fake, title, request, ticket, pr, inputs, run_mode,
-                         allow_dirty, ignore, force, branch, base, engine, connection, session_state.get("id"))
+                         allow_dirty, ignore, force, branch, base, engine, connection, own, run)
 
     @reg(rw)
     async def keel_answer(decision: Literal["approve", "reject"] = "approve", project: str | None = None,

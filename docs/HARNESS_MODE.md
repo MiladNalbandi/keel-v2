@@ -84,6 +84,13 @@ Help › Start here has these with a Copy button.
 while a session is connected (it was seen in the last 2 minutes; every `keel_session_next` call counts). From MCP:
 `keel_start_flow` with `engine: "session"` (or `connection: "session"`). The flow keeps `data.runner: session`.
 
+**Your agent asks keel, the work stays with it (#325).** When a connected agent starts a flow with
+`keel_start_flow` and names no `engine` or `connection`, the project's setting decides (Settings › General › Flow and
+gates › "When a connected agent asks keel to do work"): **here** (the default) runs the flow in that agent's own
+session (it becomes keel's connected session by itself, no `keel_session_open` first), **keel** runs it on the
+project's connection (Run with) while the agent goes on and checks back with `keel_status`. Per call: `run="here"` or
+`run="keel"`; `engine="harness"` is still keel's own harness.
+
 **Every flow, one sub-agent per keel agent (#322).** The harness flow keeps its plan → approve → build orders (below).
 In any other flow (feature, fix, review, init, …) each agent step is an **agent work order** (`kind: agent`): the
 agent's name, its role prompt, the step's instructions, the phase and whether it may change files. The session runs
