@@ -321,6 +321,17 @@ describe("Settings › General", () => {
     expect(screen.getByLabelText("Commit author")).toBeInTheDocument();
   });
 
+  it("#325 a connected agent's work runs in its own session by default; keel can do it instead", async () => {
+    const user = userEvent.setup();
+    open("#/settings/general");
+    await screen.findByRole("region", { name: "Flow and gates" });
+    const pick = screen.getByRole("group", { name: "When a connected agent asks keel to do work" });
+    expect(within(pick).getByRole("button", { name: "it does the work in its own session" })).toHaveAttribute("aria-pressed", "true");
+    expect(row("agent_work")).toHaveTextContent("each keel agent step is a sub-agent there");
+    await user.click(within(pick).getByRole("button", { name: "keel does it; the agent comes back" }));
+    await waitFor(() => expect(row("agent_work")).toHaveTextContent("checks back later"));
+  });
+
   it("names KeelBot as co-author of keel's commits by default; the author can be set as Name <email>", async () => {
     const user = userEvent.setup();
     open("#/settings/general");

@@ -74,6 +74,23 @@ export const GENERAL_SECTIONS: GeneralSection[] = [
         help: (v) => `${rulesAbout(String(v ?? "normal"))} A running flow can change it on the Flow page.`,
       },
       {
+        // #325 work a connected agent (Claude Code, Copilot CLI, Codex, OpenCode) asks keel for
+        key: "agent_work",
+        label: "When a connected agent asks keel to do work",
+        def: "here",
+        kind: {
+          t: "select",
+          opts: [
+            ["here", "it does the work in its own session"],
+            ["keel", "keel does it; the agent comes back"],
+          ],
+        },
+        help: (v) =>
+          String(v ?? "here") === "keel"
+            ? "keel runs the flow on this project's connection (Run with), and the agent goes on with other work and checks back later. An agent can still ask for run=\"here\"."
+            : "The flow runs in the agent's own session, on its own plan: each keel agent step is a sub-agent there, and keel keeps the gates, its checks and the commits. An agent can still ask for run=\"keel\".",
+      },
+      {
         key: "gates_mode",
         label: "Gate mode",
         kind: {

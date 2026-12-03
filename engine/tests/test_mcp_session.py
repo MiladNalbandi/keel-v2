@@ -23,6 +23,7 @@ class ToEngine:
         self.client, self.repo = client, repo
         self.starts: list[dict] = []
         self.seen: list[tuple[str, str, dict]] = []
+        self.agent_work = None          # #325 the project's setting (None: an older api without it)
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         path = req.url.path
@@ -30,6 +31,9 @@ class ToEngine:
         self.seen.append((req.method, path, dict(req.headers)))
         if path == "/api/projects":
             return httpx.Response(200, json=[{"id": "demo", "name": "demo", "root": str(self.repo)}])
+        if path == "/api/projects/demo/settings" and req.method == "GET":
+            eff = {"agent_work": self.agent_work} if self.agent_work else {}
+            return httpx.Response(200, json={"effective": eff, "own": {}})
         if path == "/api/projects/demo/workflows":
             return httpx.Response(200, json=[{"id": "harness"}, {"id": "feature"}, {"id": "review"}])
         if path == "/api/projects/demo/flows" and req.method == "POST":
@@ -183,3 +187,29 @@ def test_agent_work_orders_come_together_and_name_their_sub_agent():
     assert "## Role" in text and "You are keel's explorer." in text and "Find where owners are shown." in text
     both = mcp_session.orders_text([a, {**a, "id": "t1:bb", "index": 1, "read_only": False, "phase": "impl"}])
     assert both.startswith("# 2 work orders") and "side by side" in both and 'order="t1:bb"' in both and "(copy 2)" in both
+
+
+async def test_a_connected_agent_s_work_runs_in_its_own_session_by_default(keel, client):
+    """#325 no engine, no connection: the project's setting (default here) runs the flow in this agent's own session;
+    the agent becomes keel's session by itself (no keel_session_open first)."""
+    started, = await call(keel, ("keel_start_flow", {"type": "feature", "request": "Show each owner's name"}))
+    body = keel.starts[-1]
+    assert body["workflow_id"] == "feature" and body["options"]["runner"] == "session", started
+    assert body["connection"].startswith("session:") and "Runs here, in your own session" in started
+    assert len(client.get("/sessions", params={"project": "demo"}).json()["sessions"]) == 1
+
+
+async def test_run_keel_or_the_setting_keel_leaves_the_flow_on_the_project_connection(keel, client):
+    _r, = await call(keel, ("keel_start_flow", {"type": "feature", "request": "x", "run": "keel"}))
+    assert "runner" not in (keel.starts[-1].get("options") or {}) and "connection" not in keel.starts[-1]
+    assert client.get("/sessions", params={"project": "demo"}).json()["sessions"] == []   # no session opened
+    keel.agent_work = "keel"
+    _r, = await call(keel, ("keel_start_flow", {"type": "feature", "request": "x"}))
+    assert "runner" not in (keel.starts[-1].get("options") or {})
+    _r, here = await call(keel, ("keel_session_open", {}), ("keel_start_flow", {"type": "feature", "request": "x", "run": "here"}))
+    assert keel.starts[-1]["options"]["runner"] == "session", here
+
+
+async def test_engine_harness_still_means_keel_s_harness(keel):
+    _r, = await call(keel, ("keel_start_flow", {"type": "feature", "request": "x", "engine": "harness"}))
+    assert keel.starts[-1]["workflow_id"] == "harness" and keel.starts[-1]["options"].get("runner") != "session"
