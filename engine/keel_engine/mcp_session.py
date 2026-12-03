@@ -13,9 +13,9 @@ One session id per MCP server process (one process per client: `keel2 mcp`), kep
 from __future__ import annotations
 
 import secrets
-
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from .mcp_api import ApiError, KeelApi, _project, client_folder
 
@@ -35,8 +35,13 @@ PROTOCOL = """How it works (you work for keel; keel stays the control room):
 5. Never commit, push, switch branches or change .keel/: keel checks the change after each step against the project's
    rules (it puts back what the step may not change), runs its own tests and makes the commits.
 6. Then call keel_session_next again. The person approves the plan and the change in keel; their notes come back to you
-   as a new work order."""
+   as a new work order.
+7. Every flow can run on you (#322): an "agent" work order is one of keel's agents (explorer, spec writer, reviewer, …).
+   Run each one as its own sub-agent (Claude Code: the Task tool; Copilot CLI, Codex or OpenCode: their sub-agents, else
+   yourself) with the order's role and instructions, then keel_session_done(flow, order=<its id>, summary=<the
+   sub-agent's whole answer>). Several agent orders at once are independent: run them side by side."""
 
+SAID_AGENT = "keel → session: run the agent"
 KIND_SAID = {"plan": "keel → session: plan this", "build": "keel → session: build the plan",
              "fix": "keel → session: fix the failing tests"}
 
@@ -73,8 +78,9 @@ def _session(api: KeelApi, project: str | None, client: str | None, state: dict)
     return state["id"]
 
 
-def poll_once(api: KeelApi, project: str | None, client: str | None, state: dict) -> dict | None:
-    """One call: the heartbeat and the next work order (None: nothing yet). keel restarted: open again, once."""
+def poll_all(api: KeelApi, project: str | None, client: str | None, state: dict) -> list[dict]:
+    """One call: the heartbeat and every work order that waits for this session (#322: the agent orders of a step that
+    runs several agents come together). keel restarted: open again, once."""
     sid = _session(api, project, client, state)
     try:
         got = api.post(f"/sessions/{sid}/next", {}) or {}
@@ -83,7 +89,16 @@ def poll_once(api: KeelApi, project: str | None, client: str | None, state: dict
             raise
         _open(api, state.get("project") or project, client, state)
         got = api.post(f"/sessions/{state['id']}/next", {}) or {}
-    return got.get("order")
+    orders = got.get("orders")
+    if orders is None:                       # an older engine: one order
+        orders = [got["order"]] if got.get("order") else []
+    return [o for o in orders if o]
+
+
+def poll_once(api: KeelApi, project: str | None, client: str | None, state: dict) -> dict | None:
+    """The first waiting work order (None: nothing yet)."""
+    orders = poll_all(api, project, client, state)
+    return orders[0] if orders else None
 
 
 def next_order(api: KeelApi, project: str | None, client: str | None, state: dict, wait: float = NEXT_WAIT,
@@ -91,9 +106,9 @@ def next_order(api: KeelApi, project: str | None, client: str | None, state: dic
     """The long poll, for a caller without an event loop (tests); the MCP tool runs poll_once in its own loop."""
     deadline = clock() + max(0.0, min(float(wait), NEXT_WAIT_MAX))
     while True:
-        order = poll_once(api, project, client, state)
-        if order:
-            return order_text(order)
+        orders = poll_all(api, project, client, state)
+        if orders:
+            return orders_text(orders)
         if clock() >= deadline:
             return nothing_yet(wait)
         sleep(POLL)
@@ -104,8 +119,43 @@ def nothing_yet(wait: float) -> str:
             "you do).")
 
 
+def orders_text(orders: list[dict]) -> str:
+    """#322 every waiting work order. Agent orders: one sub-agent each (side by side when there are several)."""
+    if len(orders) == 1:
+        return order_text(orders[0])
+    agents = [o for o in orders if o.get("kind") == "agent"]
+    head = (f"# {len(orders)} work orders wait for you"
+            + (f": {len(agents)} agent orders are independent, so run their sub-agents side by side (one sub-agent per "
+               "order, in parallel when your app can), then report each one with its own order id." if len(agents) > 1 else "."))
+    return head + "\n\n" + "\n\n---\n\n".join(order_text(o) for o in orders)
+
+
+def agent_order_text(o: dict) -> str:
+    """#322 one agent call of a flow that runs on this session: run it as a sub-agent with the agent's role."""
+    flow, oid = o.get("flow"), o.get("id")
+    root = str(o.get("root") or "")
+    cwd = client_folder()
+    change = ("READ ONLY: this agent changes no file (keel puts back every change of this step)." if o.get("read_only")
+              else f"It may change files as its phase ({o.get('phase')}) allows; keel puts back what the phase does not allow.")
+    lines = [f"# Work order: {SAID_AGENT} {o.get('agent')}" + (f" (copy {int(o['index']) + 1})" if o.get("index") else ""),
+             f"Flow {flow} · \"{o.get('title')}\" · step {o.get('step_name')} · project {o.get('project')} · order {oid}",
+             f"Work in: {root}", change]
+    if cwd and root and not (cwd == root or cwd.startswith(root.rstrip("/") + "/")):
+        lines.append(f"keel sees your folder as {cwd}, not the flow's folder: the sub-agent works in {root}.")
+    lines.append("How: start ONE sub-agent for this order (Claude Code: the Task tool; an app without sub-agents: do it "
+                 "yourself, in a fresh frame of mind). Give it the role and the instructions below as they are, and "
+                 "tell it to end with the result lines the instructions ask for (for example VERDICT: or PLAN:).")
+    lines.append(f'Report with: keel_session_done(flow="{flow}", order="{oid}", summary="<the sub-agent\'s whole final '
+                 'answer, word for word>", status="done" | "blocked"). Never commit or push: keel commits after its checks.')
+    lines.append("\n## Role (the sub-agent's system prompt)\n" + str(o.get("role") or ""))
+    lines.append("\n## Instructions\n" + str(o.get("instructions") or ""))
+    return "\n".join(lines)
+
+
 def order_text(o: dict) -> str:
     kind = str(o.get("kind") or "")
+    if kind == "agent":
+        return agent_order_text(o)
     flow = o.get("flow")
     where = f"{o.get('root')}" + (f" (branch {o.get('branch')})" if o.get("branch") else "")
     cwd = client_folder()
@@ -158,8 +208,12 @@ def todo(api: KeelApi, project: str | None, client: str | None, state: dict, flo
 
 
 def done(api: KeelApi, project: str | None, client: str | None, state: dict, flow: str, summary: str, status: str,
-         todos: list[Any] | None) -> str:
+         todos: list[Any] | None, order: str | None = None) -> str:
     sid = _session(api, project, client, state)
+    if order:
+        got = api.post(_flow_path(flow, "done"), {"session": sid, "summary": summary, "status": status, "order": order}) or {}
+        return (f"keel has the report of {got.get('agent') or 'this agent'}: the flow goes on with it (keel checks the "
+                "change first). Call keel_session_next for the next work orders.")
     api.post(_flow_path(flow, "done"), {"session": sid, "summary": summary, "status": status, "todos": todos})
     then = ("keel now runs the project's tests and its checks on your change; a failure comes back to you as a fix work "
             "order, else the person looks at the change and keel commits it." if status != "blocked" else

@@ -28,6 +28,7 @@ def hub(engine) -> sessions.Hub:
     h = getattr(engine, "sessions", None)
     if h is None:
         h = engine.sessions = sessions.Hub()
+    sessions.ACTIVE = h             # #322 the session runner hands its agent calls' orders to this hub
     return h
 
 
@@ -204,10 +205,17 @@ async def next_order(engine, sid: str, secret: str | None = None) -> dict:
             continue
         found = w
         break
+    # #322 every agent work order of the flows bound to this session (runtime/session_runner.py): all at once, so the
+    # session can run their sub-agents side by side
+    tasks = sorted((t for t in h.tasks.values() if t.session == s.id), key=lambda t: t.since)
+    for t in tasks:
+        t.claimed = s.id
+    more = [{**t.order, "waiting_since": sessions.iso(t.since)} for t in tasks]
     if found:
         found.claimed = s.id
-        return {"session": s.view(), "order": order_view(found)}
-    return {"session": s.view(), "order": None}
+        first = order_view(found)
+        return {"session": s.view(), "order": first, "orders": [first, *more]}
+    return {"session": s.view(), "order": more[0] if more else None, "orders": more}
 
 
 async def _waiting_for(engine, tid: str, sid: str, want: tuple[str, ...],
@@ -262,7 +270,20 @@ async def todo(engine, tid: str, sid: str, raw, secret: str | None = None) -> di
 
 async def report(engine, tid: str, sid: str, kind: str, body: dict, secret: str | None = None) -> dict:
     """keel_session_plan (kind plan) or keel_session_done (kind done): checked here, then the waiting step resumes.
-    #267 the only way a report reaches the flow: Engine.resume refuses one from outside (`via` is set only here)."""
+    #267 the only way a report reaches the flow: Engine.resume refuses one from outside (`via` is set only here).
+    #322 a done report that names an agent work order (`order`) answers that agent call instead."""
+    if kind == "done" and body.get("order"):
+        from . import session_runner
+
+        s = _session(engine, sid, secret)
+        try:
+            return session_runner.report(hub(engine), s.id, tid, str(body["order"]), {**body, "client": s.client})
+        except ValueError as exc:
+            raise EngineError(400, str(exc)) from exc
+        except LookupError as exc:
+            raise EngineError(404, str(exc), "Call keel_session_next: it lists the work orders that wait.") from exc
+        except PermissionError as exc:
+            raise EngineError(409, str(exc), "Call keel_session_next: it hands out your own work orders.") from exc
     want = ("plan",) if kind == "plan" else ("build", "fix")
     s, w, waiting = await _waiting_for(engine, tid, sid, want, secret)
     try:
@@ -374,5 +395,5 @@ async def watch(engine) -> None:
             await check_gone(engine)
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001 - the watcher never stops for one bad flow
+        except Exception:
             log.warning("the connected-session watcher failed once", exc_info=True)

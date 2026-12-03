@@ -32,9 +32,9 @@ import functools
 import inspect
 import logging
 import os
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 from typing import Any, Literal
 
 import anyio
@@ -47,13 +47,33 @@ from . import mcp_ask as ask_mod
 from . import mcp_confirm as confirm_mod
 from . import mcp_gateway as gateway_mod
 from .addons import NAME
-from .mcp_api import (API_TIMEOUT, MCP_TOKEN_HEADER, ApiError, KeelApi, _clock, _flow, _flow_of, _n, _project, _when, cut, internal_token,
-                      waiting_thread)
-from .mcp_levels import (CONFIRM, CONFIRM_ACTIONS, LEVELS, MARKET_TOOLS, RANK, TOOLS, _Names, allowed, level, part_tools,
-                         tool_level, write_mode)
-from .mcp_read import (BUCKET_TEXT, BUCKETS, DASHBOARD_VIEWS, GATE_PAGE, ORDER_FROM, STATUS_DETAIL, TIMELINE_FILTERS, _choice_lines,
-                       _choice_lines_at, _flow_name, _waiting_lines, dashboard, dashboard_url, explain, next_action, plain_lines,
-                       projects, read_gate, read_gate_hint, status, timeline)
+from .mcp_api import (
+    ApiError,
+    KeelApi,
+    _flow,
+    _flow_of,
+    _project,
+    waiting_thread,
+)
+from .mcp_levels import (
+    CONFIRM,
+    CONFIRM_ACTIONS,
+    LEVELS,
+    RANK,
+    allowed,
+    level,
+    tool_level,
+)
+from .mcp_read import (
+    dashboard,
+    dashboard_url,
+    explain,
+    next_action,
+    projects,
+    read_gate,
+    status,
+    timeline,
+)
 
 log = logging.getLogger("keel.mcp")
 START_WAIT = 0          # 0.18.64 keel_start_flow answers at once (it waited 20 s for the first gate); `wait` asks for it
@@ -156,9 +176,9 @@ def start_flow(api: KeelApi, type: str | None, idea: str | None, project: str | 
                            "session) or session (your connected session plans and builds it; keel_session_open first).")
         intent = HARNESS_INTENTS.get(str(body.get("workflow_id") or ""))
         if engine == "session":
-            if not intent and body.get("workflow_id") != "harness":
-                raise ApiError(f"engine=session runs the harness flow: type harness, or a build flow it stands in for "
-                               f"({', '.join(HARNESS_INTENTS)}); {type} runs on keel's own agents.")
+            # #322 any flow runs on the connected session: every agent step is a work order it runs as a sub-agent
+            # (the harness flow keeps its plan → approve → build orders)
+            intent = None
             live = _the_session(api, p["id"], connection, own_session)
             body["options"] = {**(body.get("options") or {}), "runner": "session", "session": live.get("id"),
                                "session_client": live.get("client")}
@@ -169,8 +189,11 @@ def start_flow(api: KeelApi, type: str | None, idea: str | None, project: str | 
     if connection and not body.get("connection"):
         # #267 the one connection the flow runs on: claude, codex, copilot, vertex, local:<server>, fake
         if connection == "session" or connection.startswith("session:"):
-            raise ApiError("a connected session runs the harness flow: pass engine='session' (and connection='session:<id>' "
-                           "to name one).")
+            # #322 the same as engine='session': the flow asked for runs on that session
+            live = _the_session(api, p["id"], connection, own_session)
+            body["options"] = {**(body.get("options") or {}), "runner": "session", "session": live.get("id"),
+                               "session_client": live.get("client")}
+            connection = f"session:{live.get('id')}"
         body["connection"] = connection
     try:
         state = api.post(f"/projects/{p['id']}/flows", body, timeout=START_POST) or {}
@@ -218,11 +241,10 @@ def start_flow(api: KeelApi, type: str | None, idea: str | None, project: str | 
         out.insert(0, f"You asked for {type} with engine='harness': keel runs it as the harness flow (one session plans, "
                       f"you approve the plan, the same session builds it). To run {type} itself, leave engine out."
                       if ran == "harness" and engine == "harness" else
-                      f"You asked for {type} with engine='session': keel runs it as the harness flow, and your connected "
-                      "session plans and builds it (keel_session_next hands out the work orders)."
-                      if ran == "harness" and engine == "session" else f"You asked for {type}; keel runs {ran} instead.")
-    if engine == "session" and tid:
-        out.append("Your connected session does its plan and build: call keel_session_next now for the first work order.")
+                      f"You asked for {type}; keel runs {ran} instead.")
+    if (engine == "session" or str(body.get("connection") or "").startswith("session:")) and tid:
+        out.append("Your connected session runs this flow: every agent step comes as a work order (run each as a "
+                   "sub-agent). Call keel_session_next now for the first one.")
     if ignored:
         out.insert(0, "ignored on this computer (.git/info/exclude): " + ", ".join(ignored))
     if first:
@@ -649,15 +671,15 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
     from mcp.server.fastmcp import FastMCP
     from mcp.types import ToolAnnotations
 
-    from . import mcp_more as more
-    from . import mcp_tui as tui
     from . import mcp_create as create
+    from . import mcp_diag as diag
+    from . import mcp_docs as docs
+    from . import mcp_flows as flows_mod
     from . import mcp_models as mm
+    from . import mcp_more as more
     from . import mcp_skills as sk
     from . import mcp_stacks as stk
-    from . import mcp_flows as flows_mod
-    from . import mcp_docs as docs
-    from . import mcp_diag as diag
+    from . import mcp_tui as tui
 
     api = api or KeelApi()
     tokens = confirm_mod.Tokens()          # 0.18.64 the confirm tokens this server gave (mcp_confirm.py)
@@ -719,7 +741,7 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
             return fn(*a, **kw)
         except ApiError as exc:
             return f"keel: {exc}"
-        except Exception as exc:  # noqa: BLE001 - 0.18.28 one tool's bug is its answer, never the server's end
+        except Exception as exc:
             log.warning("keel mcp: %s failed", getattr(fn, "__name__", fn), exc_info=True)
             return f"keel: {getattr(fn, '__name__', 'the tool')} failed ({type(exc).__name__}: {str(exc)[:300]})."
 
@@ -754,7 +776,7 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         if precheck is not None:
             try:
                 got = await anyio.to_thread.run_sync(lambda: precheck(*a, **kw))
-            except Exception:  # noqa: BLE001 - a precheck that fails itself never allows: keel asks as before
+            except Exception:
                 log.info("keel mcp: the precheck of %s failed", name, exc_info=True)
                 got = None
             if isinstance(got, str) and got:
@@ -776,7 +798,7 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
                 return fn(*a, **kw)
             except ApiError as exc:
                 return confirm_mod.spent_text(what, str(exc))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 log.warning("keel mcp: %s failed", name, exc_info=True)
                 return confirm_mod.spent_text(what, f"{type(exc).__name__}: {str(exc)[:300]}")
 
@@ -833,7 +855,7 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         else:
             try:
                 res = await ctx.elicit(message=f"keel: {what}?", schema=Confirm)
-            except Exception:  # noqa: BLE001 - a client that says it has forms and then shows none: the token way
+            except Exception:
                 log.info("keel mcp: the client's form failed for %s", name, exc_info=True)
                 return await anyio.to_thread.run_sync(inbox)
             if res.action != "accept" or not getattr(res.data, "confirm", False):
@@ -1083,8 +1105,9 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         keel fetches every remote at the start and its answer says how far the base is behind each one.
         engine: flow (the default) runs the flow asked for; harness runs a build flow (change, quick, small, implement,
         feature, fix) as the harness flow: one session plans, you approve the plan, the same session builds it; session
-        runs it as the harness flow done by your own connected session (call keel_session_open first, then
-        keel_session_next for its work orders; keel keeps the gates, its tests and the commits).
+        runs the flow asked for on your own connected session (Claude Code, Copilot CLI, Codex, OpenCode): every agent
+        step is a work order it runs as a sub-agent (call keel_session_open first, then keel_session_next for its work
+        orders; keel keeps the gates, its tests and the commits).
         connection: the one connection every step of the flow runs on (claude, codex, copilot, vertex, local:<server>,
         fake; with engine=session, session:<id>): no step ever runs on another one or on the fake model by itself.
         Default: the project default model's provider; with engine=session, this server's own session (or the project's
@@ -1094,7 +1117,6 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         (keel_status, keel_flows; keel_read_gate and keel_answer when it waits); wait: up to that many seconds (at most
         60) for the flow to reach its first gate before answering."""
         if not type:
-            from . import mcp_flows
             return guard(startable, api, project)
         return await act(ctx, "keel_start_flow", f"start a {type} flow", start_flow, api, type, idea, project,
                          time.sleep, wait, allow_fake, title, request, ticket, pr, inputs, run_mode,
@@ -1688,8 +1710,8 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
 
     @reg(rw)
     async def keel_session_next(project: str | None = None, wait: int = sess.NEXT_WAIT, ctx: Context | None = None) -> str:
-        """Wait for keel's next work order for this connected session and return it: plan this, build the plan, or fix
-        the failing tests, with the full instructions (the request, the approved plan, the person's notes, keel's
+        """Wait for keel's next work orders for this connected session and return them: plan this, build the plan, fix
+        the failing tests, or (#322, any flow) run one of keel's agents as your sub-agent, with the full instructions (the request, the approved plan, the person's notes, keel's
         failing test output) and the flow id to report on. It waits up to `wait` seconds (default 240, at most 600)
         and calls keel every few seconds meanwhile, which keeps this session connected; "Nothing yet" means call it
         again. Opens the session first when keel_session_open was not called (or keel restarted)."""
@@ -1699,11 +1721,11 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         n = 0
         while True:
             try:
-                order = await anyio.to_thread.run_sync(lambda: sess.poll_once(mine, project, client, session_state))
+                orders = await anyio.to_thread.run_sync(lambda: sess.poll_all(mine, project, client, session_state))
             except ApiError as exc:
                 return f"keel: {exc}"
-            if order:
-                return sess.order_text(order)
+            if orders:
+                return sess.orders_text(orders)
             if time.monotonic() >= deadline:
                 return sess.nothing_yet(wait_s)
             n += 1
@@ -1736,15 +1758,16 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
     @reg(rw)
     async def keel_session_done(flow: str, summary: str, status: Literal["done", "blocked"] = "done",
                                 todos: list[dict[str, Any]] | None = None, project: str | None = None,
-                                ctx: Context | None = None) -> str:
+                                order: str | None = None, ctx: Context | None = None) -> str:
         """Finish a "build the plan" or "fix the failing tests" work order: summary says what you changed, the test
         command you ran and its result; status blocked when you could not finish (say why in the summary). Do not
         commit: keel then checks your change against the project's rules, runs the project's tests (a failure comes
         back as a fix work order) and commits after the person looked at it. Refused, with why, when the flow does not
-        wait for this session's build."""
+        wait for this session's build. An "agent" work order (#322): pass its id as `order` and the sub-agent's whole
+        final answer as summary (keel reads its result lines, as from its own agent)."""
         mine, client = _as(ctx, "keel_session_done")
         return await anyio.to_thread.run_sync(
-            lambda: guard(sess.done, mine, project, client, session_state, flow, summary, status, todos))
+            lambda: guard(sess.done, mine, project, client, session_state, flow, summary, status, todos, order))
 
     @reg(rw)
     async def keel_task_create(title: str, description: str = "", type: Literal["task", "bug", "story"] = "task",

@@ -80,10 +80,23 @@ your Claude Code / OpenCode ── keel's MCP server (keel2 mcp --write) ── 
 Then tell the session: *"Work for keel: call keel_session_open, then keel_session_next, and follow its work orders."*
 Help › Start here has these with a Copy button.
 
-**Start the flow**: Start a flow › the harness flow (or a build flow it stands in for: change, quick, small, implement,
-feature, fix) › **Run with: Connected session · <client>**. The choice is there only while a session is connected (it
-was seen in the last 2 minutes; every `keel_session_next` call counts). From MCP: `keel_start_flow` with
-`engine: "session"`. The flow keeps `data.runner: session`.
+**Start the flow**: Start a flow › **any flow** › **Run with: Connected session · <client>**. The choice is there only
+while a session is connected (it was seen in the last 2 minutes; every `keel_session_next` call counts). From MCP:
+`keel_start_flow` with `engine: "session"` (or `connection: "session"`). The flow keeps `data.runner: session`.
+
+**Every flow, one sub-agent per keel agent (#322).** The harness flow keeps its plan → approve → build orders (below).
+In any other flow (feature, fix, review, init, …) each agent step is an **agent work order** (`kind: agent`): the
+agent's name, its role prompt, the step's instructions, the phase and whether it may change files. The session runs
+each order as **its own sub-agent** (Claude Code: the Task tool; Copilot CLI, Codex or OpenCode: their sub-agents, or
+the session itself when the app has none) and reports the sub-agent's whole answer with
+`keel_session_done(flow, order=<id>, summary=…)`; keel reads its result lines (VERDICT:, PLAN:, …) as from its own
+agent. A step with several agents (a parallel step, a fan-out) hands out all its orders in one `keel_session_next`, so
+their sub-agents run side by side. The flow stays *running* while the session works: no gate, no keel tokens. After
+each report keel's diff guard puts back what the step's phase does not allow (everything in a review phase). A session
+that is not seen for 10 minutes pauses the flow on its connection (try again or stop), as any connection that is not
+there. Works for Claude Code, Copilot CLI, Codex (GPT) and OpenCode alike: keel only talks MCP to them and never starts
+them or touches their login. Helper calls that are not agent steps (KeelBot, the goldfish reviewers keel starts
+itself) still ask you for an API connection.
 
 **What happens**
 

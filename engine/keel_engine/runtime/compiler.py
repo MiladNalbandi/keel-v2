@@ -19,14 +19,10 @@ an interrupt() unless re-running it is the intended retry.
 from __future__ import annotations
 
 import asyncio
-import copy
 import dataclasses
-import datetime
 import hashlib
-import json
 import logging
 import re
-import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -35,36 +31,34 @@ from langgraph.errors import GraphBubbleUp
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
-from .. import addons, agent_names, extensions, models, rules
-from . import pending as pending_mod
-from . import doc_history, kept_skips, md, review_config, test_scope, thread_models
-from ..models import catalog
+from .. import agent_names, models, rules
 from ..models import connection as conn_mod
 from ..models.base import AgentRequest, AgentResult, ModelError
-from ..models.stream import DeltaThrottle
-from ..rules import checks as rule_checks
-from .findings import REVIEWERS, blocking, nonblocking, unique
-from .findings import key as finding_key
-from . import finding_decisions, security_actions
-from ..tools import git, guard, mcp, testcmd
-from ..tools.agent_tools import ToolBox, command_env
+from ..tools import testcmd
+from ..tools.agent_tools import command_env
 from ..workflows.model import Loop, Step, Workflow
-from . import container
-from . import agent_knowledge, clarify, guard_ctx, init_gates, markers, prompts, project_shape, run_mode, spec_check, stack_setup, stacks
 from . import blockers as push_gates
 from . import choices as choices_mod
-from . import flow_actions
-from . import side_usage
-from .gate_state import deep_gates
+from . import (
+    container,
+    doc_history,
+    flow_actions,
+    kept_skips,
+    project_shape,
+    review_config,
+    run_mode,
+    stack_setup,
+    test_scope,
+    thread_models,
+)
+from . import pending as pending_mod
+from . import ship as ship_mod
+from .actions import run_action
 from .compiler_agent import AgentMixin
 from .compiler_code import CodeMixin
 from .compiler_findings import FindingsMixin
 from .compiler_gates import GateMixin
-from . import tools as tool_runner
-from . import memory as memory_mod
-from . import ship as ship_mod
-from . import suite_failure
-from .actions import ActionInput, ActionResult, revert_manifests, run_action
+from .gate_state import deep_gates
 from .state import FlowState, ThreadContext, merge_unlocks, normalize_unlocks
 
 log = logging.getLogger(__name__)
@@ -781,7 +775,7 @@ class Compiler(AgentMixin, FindingsMixin, CodeMixin, GateMixin):
         # (after a restart): then the call pauses on that target (_dispatch), it does not go back to the session
         return {**sw, "to": target} if target else None
 
-    def _dispatch(self, state: FlowState, step: Step, model: dict | None) -> tuple[dict, dict]:
+    def _dispatch(self, state: FlowState, step: Step, model: dict | None, agent_call: bool = False) -> tuple[dict, dict]:
         """#267 the one guard right before a model call of this flow (an agent call, a re-ask, the librarian repair,
         the ladder's investigator, a KeelBot fix): (the model, the keys this call gets). Raises NeedsSwitch (a flow on a
         connected session, and no person chose another connection for this step) or NotConnected (the connection is
@@ -791,6 +785,12 @@ class Compiler(AgentMixin, FindingsMixin, CodeMixin, GateMixin):
             return model, dict(self.ctx.keys)
         sw = self._switch_of(state, step)
         target = sw["to"] if (sw and conn_mod.is_session(conn)) else conn
+        if agent_call and conn_mod.is_session(target) and not sw:
+            # #322 an agent step of any flow on a connected session: a work order the session runs as a sub-agent
+            # (runtime/session_runner.py). Helper calls (a re-ask, a repair, KeelBot) still ask the person.
+            from .session_runner import model_for
+
+            return model_for(target, self.ctx.project_id or ""), {}
         if model is None or conn_mod.is_session(target):
             raise conn_mod.NeedsSwitch(f"{step.name} needs keel's own agent, and this flow runs on {conn_mod.label(conn)}.", conn)
         keys = dict(self.ctx.keys)
@@ -919,7 +919,7 @@ class Compiler(AgentMixin, FindingsMixin, CodeMixin, GateMixin):
             yes, note = r.ok, r.note
         elif step.agent:
             res, _m, _tb = await self._run_agent(state, step, step.agent, 0)
-            yes = not re.match(r"no(?![\w-])", res.text.strip(), flags=re.I)      # the word "no", not "Nothing blocks"
+            yes = not re.match(r"no(?![\w-])", res.text.strip(), flags=re.IGNORECASE)      # the word "no", not "Nothing blocks"
             note = res.text.strip()[:160]
         if step.rounds:
             return self._branch_rounds(i, step, state, yes, note)

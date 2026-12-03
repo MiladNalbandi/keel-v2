@@ -1,4 +1,4 @@
-// keel 0.29 a connected session: the person's own Claude Code or OpenCode does the harness flow for keel. Start a flow
+// keel 0.29 a connected session: the person's own Claude Code or OpenCode does the harness flow for keel (#322: any flow). Start a flow
 // offers "Run with: Connected session" only while one is connected; the Flow page's feed shows the session (client,
 // since, last seen), the work order as a turn and the session's todo list live; Help › Start here says how to connect.
 
@@ -55,10 +55,10 @@ describe("Start a flow: Run with (0.29)", () => {
     expect(within(run).getByRole("option", { name: "Fake model · fake (project default)" })).toBeInTheDocument();
     expect(within(run).queryByRole("option", { name: /Connected session/ })).toBeNull();
     expect(within(d).getByTestId("sf-session-how")).toHaveTextContent(SESSION_SENTENCE);
-    // #267 every flow has Run with; a flow that the harness does not stand in for offers no session
+    // #267 every flow has Run with; #322 and every flow can run on a connected session (how to connect one is said)
     await user.selectOptions(within(d).getByLabelText("Workflow"), "init");
     expect(within(d).getByLabelText("Run with")).toHaveValue("fake");
-    expect(within(d).queryByTestId("sf-session-how")).toBeNull();
+    expect(within(d).getByTestId("sf-session-how")).toHaveTextContent(SESSION_SENTENCE);
   });
 
   it("with a connected session it names the client and since when, and starts the harness flow with runner session", async () => {
@@ -80,7 +80,7 @@ describe("Start a flow: Run with (0.29)", () => {
     expect(body.options).toEqual({ runner: "session", session: "s-1", session_client: "claude-code" });
   });
 
-  it("a build flow run by the session starts as the harness flow with that flow's intent", async () => {
+  it("#322 any flow run by the session starts as itself: each agent step a sub-agent of the session", async () => {
     const user = userEvent.setup();
     db.sessions.yegi = { ...structuredClone(connected), project: "yegi" };
     const d = await openStart();
@@ -91,12 +91,13 @@ describe("Start a flow: Run with (0.29)", () => {
     await user.type(within(d).getByLabelText("What to build"), "Show each owner's name on the pet page");
     await user.click(within(d).getByRole("button", { name: "Start flow" }));
     await waitFor(() => expect(starts()).toHaveLength(1));
-    const body = starts()[0].body as { workflow_id: string; options: Record<string, unknown> };
-    expect(body.workflow_id).toBe("harness");
-    expect(body.options).toMatchObject({ runner: "session", intent: "feature", requested_workflow: "feature" });
+    const body = starts()[0].body as { workflow_id: string; connection: string; options: Record<string, unknown> };
+    expect(body.workflow_id).toBe("feature");
+    expect(body.connection).toBe("session:s-1");
+    expect(body.options).toEqual({ runner: "session", session: "s-1", session_client: "claude-code" });
   });
 
-  it("#267 a workflow the session cannot do keeps the session pick and blocks Start; back to one it can, the pick is there", async () => {
+  it("#322 a session pick stays when the workflow changes, and every workflow can start on it", async () => {
     const user = userEvent.setup();
     db.sessions.yegi = { ...structuredClone(connected), project: "yegi" };
     const d = await openStart();
@@ -106,8 +107,8 @@ describe("Start a flow: Run with (0.29)", () => {
     await user.selectOptions(run, "session:s-1");
     await user.selectOptions(within(d).getByLabelText("Workflow"), "init");
     expect(within(d).getByLabelText("Run with")).toHaveValue("session:s-1");
-    expect(within(d).getByTestId("sf-session-mismatch")).toHaveTextContent("cannot run on a connected session");
-    expect(within(d).getByRole("button", { name: "Start flow" })).toBeDisabled();
+    expect(within(d).queryByTestId("sf-session-mismatch")).toBeNull();
+    expect(within(d).getByTestId("sf-session")).toHaveTextContent("every agent step of this init flow, each as a sub-agent");
     await user.selectOptions(within(d).getByLabelText("Workflow"), "harness");
     expect(within(d).getByLabelText("Run with")).toHaveValue("session:s-1");
     expect(within(d).queryByTestId("sf-session-mismatch")).toBeNull();

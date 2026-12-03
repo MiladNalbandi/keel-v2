@@ -802,9 +802,9 @@ class Engine:
             raise EngineError(400, str(exc), "Start the flow with a connection: claude, codex, copilot, vertex, "
                                              "local:<server>, fake, or session:<id>.") from exc
         if conn_mod.is_session(conn):
-            if wf.id != "harness":
-                raise EngineError(400, f"The {wf.id} flow cannot run on a connected session.",
-                                  "Only the harness flow (and the build flows it stands in for) runs on a session.")
+            # #322 any flow runs on a connected session: the harness flow's plan/build steps as before
+            # (session_steps.py), every other agent step as a work order the session runs as a sub-agent
+            # (session_runner.py)
             # #267 every new start on a session (a named connection, or the older runner/session data) is checked the
             # same way: that exact session of this project, connected now, and one that proves who it is
             from . import session_service

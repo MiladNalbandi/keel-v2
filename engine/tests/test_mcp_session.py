@@ -6,11 +6,11 @@ import json
 
 import httpx
 import pytest
+from conftest import start, wait
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import Implementation
-
-from conftest import start, wait
 from test_flows_base import answers
+
 from keel_engine import mcp_server
 
 PLAN = "## Goal\nShow the owner's name.\n## Acceptance criteria\n1. The page shows it.\nPLAN: ready"
@@ -144,11 +144,17 @@ async def test_start_flow_with_engine_session_needs_a_connected_session(keel, cl
                                 ("keel_start_flow", {"type": "feature", "request": "Show each owner's name on the pet page",
                                                      "engine": "session"}))
     body = keel.starts[-1]
-    assert body["workflow_id"] == "harness" and body["options"]["runner"] == "session"
-    assert body["options"]["intent"] == "feature" and body["options"]["session_client"] == "claude-code"
-    assert "engine='session'" in started and "keel_session_next" in started
-    _o, no = await call(keel, ("keel_session_open", {}), ("keel_start_flow", {"type": "review", "engine": "session"}))
-    assert "harness flow" in no
+    # #322 the flow asked for runs on the session itself (every agent step a work order), not the harness flow
+    assert body["workflow_id"] == "feature" and body["options"]["runner"] == "session"
+    assert "intent" not in body["options"] and body["options"]["session_client"] == "claude-code"
+    assert body["connection"].startswith("session:") and "keel_session_next" in started and "sub-agent" in started
+    _o, review = await call(keel, ("keel_session_open", {}), ("keel_start_flow", {"type": "review", "engine": "session"}))
+    assert keel.starts[-1]["workflow_id"] == "review" and keel.starts[-1]["options"]["runner"] == "session"
+    _o, harness = await call(keel, ("keel_session_open", {}), ("keel_start_flow", {"type": "harness", "request": "x", "engine": "session"}))
+    assert keel.starts[-1]["workflow_id"] == "harness" and keel.starts[-1]["options"]["runner"] == "session", harness
+    _o, named = await call(keel, ("keel_session_open", {}),
+                           ("keel_start_flow", {"type": "feature", "request": "x", "connection": "session"}))
+    assert keel.starts[-1]["workflow_id"] == "feature" and keel.starts[-1]["connection"].startswith("session:"), named
 
 
 def test_the_work_order_text_names_the_plan_notes_and_failure():
@@ -160,3 +166,19 @@ def test_the_work_order_text_names_the_plan_notes_and_failure():
     assert "keel → session: fix the failing tests" in text and "keel_session_done(flow=\"t1\"" in text
     assert "## The approved plan" in text and "E assert 2 == 3" in text and "(branch keel/owner)" in text
     assert "Nothing yet" in mcp_session.nothing_yet(240)
+
+
+def test_agent_work_orders_come_together_and_name_their_sub_agent():
+    """#322 an agent order: its role, instructions, read-only line and the report call with its order id; several
+    orders at once say to run their sub-agents side by side."""
+    from keel_engine import mcp_session
+
+    a = {"kind": "agent", "id": "t1:aa", "flow": "t1", "title": "Owner", "project": "demo", "step_name": "Explore",
+         "agent": "explorer", "index": 0, "phase": "triage", "root": "/w/demo", "read_only": True,
+         "role": "You are keel's explorer.", "instructions": "Find where owners are shown."}
+    text = mcp_session.order_text(a)
+    assert "run the agent explorer" in text and "READ ONLY" in text and "Task tool" in text
+    assert 'keel_session_done(flow="t1", order="t1:aa"' in text
+    assert "## Role" in text and "You are keel's explorer." in text and "Find where owners are shown." in text
+    both = mcp_session.orders_text([a, {**a, "id": "t1:bb", "index": 1, "read_only": False, "phase": "impl"}])
+    assert both.startswith("# 2 work orders") and "side by side" in both and 'order="t1:bb"' in both and "(copy 2)" in both
