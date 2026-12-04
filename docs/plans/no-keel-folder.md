@@ -75,8 +75,15 @@ Progress: phase 1 released in 0.43.0 (PR #286), phase 2 in 0.44.1 (PR #291: engi
     deleting them from the project. The same route moves a legacy project into the store (the `storage-move`
     question's action, also after a "no"; its waiting question ends). Same guards as 4c (no flow running or waiting,
     no flow start meanwhile). e2e journey J30 (`e2e/daily/tests/57-storage-export.spec.ts`).
-  - 4e: README / GUIDE / layout docs, `content/agents` texts, the `no-keel-files` e2e journey, and the flip:
-    `KEEL_STORAGE_DEFAULT=store` by default. Release.
+  - 4e: the flip: `KEEL_STORAGE_DEFAULT=store` (api `application.yml`; `keel2` passes it to the engine in native and
+    Docker mode; the engine's own fallback for a folder no api knows stays legacy, for tool runs outside keel; the api
+    tests pin legacy and the store tests set their mode). README and GUIDE ("Where keel keeps its files"), two
+    `content/agents` texts. Pixel's 4b notes: `registerHidden` stores the mode; a project whose folder was not there
+    at start gets its mode when it is back (`storageOf`); a warning for an unknown default. e2e journeys J31
+    (`no-keel-files`, criterion 1) and J32 (`legacy-keel`, criterion 5) in `e2e/daily/tests/58-no-keel-files.spec.ts`.
+    Known limits: the move question is asked at start, not when a project with a `.keel` is added while keel runs
+    (Settings has the same Move); `StorageMove.moving` is per api process; the identical exclude lines a person wrote
+    are removed with keel's.
 When the build starts, the tasks below are tracked as an OpenSpec change `no-keel-folder`.
 
 ## Context
