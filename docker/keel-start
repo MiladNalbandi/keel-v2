@@ -43,6 +43,9 @@ mkdir -p "$KEEL_DATA/run"
 (umask 077; printf '%s' "$internal_token" > "$KEEL_DATA/run/internal-token.new" && mv -f "$KEEL_DATA/run/internal-token.new" "$KEEL_DATA/run/internal-token")
 unset internal_token KEEL_INTERNAL_TOKEN
 export KEEL_INTERNAL_TOKEN_FILE="$KEEL_DATA/run/internal-token"
+# #246 a new project keeps keel's files in keel's storage (api and engine agree; the desktop app starts keel without
+# keel2, so the default is set here too). KEEL_STORAGE_DEFAULT=legacy: a .keel folder in the project, as before.
+export KEEL_STORAGE_DEFAULT="${KEEL_STORAGE_DEFAULT:-store}"
 
 # keel 0.21.3 the agents' own user (engine/keel_engine/tools/agent_user.py, Dockerfile): the agent CLIs and every
 # command keel runs for a project start as KEEL_AGENT_USER (`agent`), through sudo and keel-as-agent. It works only when
