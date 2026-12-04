@@ -13,6 +13,7 @@ walk into it (it has its own .git file).
 from __future__ import annotations
 
 import difflib
+import os
 import re
 import shutil
 from pathlib import Path
@@ -70,7 +71,8 @@ def project_of(path: str | Path) -> str | None:
     where = projects.worktrees_home()
     if where is None:
         return None
-    home = _parts(str(where).rstrip("/"))
+    home = _parts(os.path.realpath(str(where)).rstrip("/"))
+    parts = _parts(os.path.realpath(raw))          # links resolved on both sides (macOS: /var is /private/var)
     if len(parts) >= len(home) + 2 and parts[:len(home)] == home and parts[len(home)] and parts[len(home) + 1]:
         hit = projects.by_id(parts[len(home)])
         if hit is not None and projects.stored(hit.mode):

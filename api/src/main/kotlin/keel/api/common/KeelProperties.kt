@@ -39,8 +39,8 @@ data class KeelProperties(
     val name: String = "",
     /** 0.18.57 the main project folder's path on the person's computer (KEEL_HOST_WORKSPACE, set by keel2); blank = unknown. */
     val hostWorkspace: String = "",
-    /** #246 the storage mode of a new project without keel files of its own: legacy (default for now) or store */
-    val storageDefault: String = "legacy",
+    /** #246 the storage mode of a new project without keel files of its own: store (default since phase 4e) or legacy */
+    val storageDefault: String = "store",
 ) {
     /** The internal token: [internalToken], else the content of [internalTokenFile] ("" when neither gives one). */
     val token: String by lazy {

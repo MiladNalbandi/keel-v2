@@ -25,7 +25,11 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import logging
+
 from . import config
+
+_log = logging.getLogger(__name__)
 
 MODES = ("legacy", "store", "export")
 STORED = ("store", "export")    # the modes with a store and keel's own worktrees folder
@@ -42,6 +46,8 @@ def in_repo(mode: str | None, logical: str) -> bool:
     parts = str(logical).replace("\\", "/").split("/")
     return mode == "export" and len(parts) > 1 and parts[0] == ".keel" and parts[1] in IN_REPO
 TTL = 30.0          # seconds an entry (or a failed api call) is trusted
+MISS_RETRY = 1.0    # a path no cached project holds asks the api again after this long (a project added just now)
+FAIL_RETRY = 2.0    # a failed call is asked again after this long (the api starts after the engine)
 FETCH_TIMEOUT = 2.0
 ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,80}$")
 
@@ -99,7 +105,9 @@ _failed = 0.0                        # when the api last failed (no new call for
 
 
 def _norm(path: str | os.PathLike) -> str:
-    return os.path.normpath(os.path.abspath(str(path)))
+    """The path as keel compares it: absolute, links resolved (macOS's /var is /private/var, a project may be added by
+    a linked path), so the api's root and the path a tool or agent names agree."""
+    return os.path.realpath(os.path.abspath(str(path)))
 
 
 def _make(row: dict) -> Project | None:
@@ -128,10 +136,12 @@ def _fetch() -> list[dict] | None:
         r = httpx.get(url + "/api/projects", headers={"X-Keel-Token": config.internal_token()},
                       timeout=FETCH_TIMEOUT)
         if r.status_code != 200:
+            _log.warning("keel's project list: the api answered %s", r.status_code)
             return None
         data = r.json()
         return data if isinstance(data, list) else None
-    except Exception:                                    # noqa: BLE001 - any failure: not reachable
+    except Exception as exc:                             # noqa: BLE001 - any failure: not reachable
+        _log.warning("keel's project list: the api cannot be reached (%s: %s)", type(exc).__name__, exc)
         return None
 
 
@@ -163,7 +173,7 @@ def forget(pid: str | None = None) -> None:
 
 def _fresh() -> bool:
     now = time.monotonic()
-    return (_loaded and now - _loaded < TTL) or (_failed and now - _failed < TTL)
+    return (_loaded and now - _loaded < TTL and not _failed) or (_failed and now - _failed < FAIL_RETRY)
 
 
 def _match(path: str) -> Project | None:
@@ -179,7 +189,7 @@ def _match(path: str) -> Project | None:
 def by_id(pid: str) -> Project | None:
     with _lock:
         hit = _rows.get(pid)
-    if hit is None and not _fresh():
+    if hit is None and (not _fresh() or _may_ask_again()):
         load()
         with _lock:
             hit = _rows.get(pid)
@@ -202,11 +212,19 @@ def of(path: str | os.PathLike) -> Project | None:
         p = _norm(main)
     with _lock:
         hit = _match(p)
-    if not _fresh():                    # stale or never asked: ask the api (a failure keeps the old entries)
+    if not _fresh() or (hit is None and _may_ask_again()):
+        # stale or never asked, or a miss (a project added since the last answer): ask the api (a failure keeps the
+        # old entries)
         load()
         with _lock:
             hit = _match(p)
     return hit
+
+
+def _may_ask_again() -> bool:
+    """A miss may ask the api again: its last answer is older than MISS_RETRY and it did not just fail."""
+    now = time.monotonic()
+    return now - _loaded > MISS_RETRY and not (_failed and now - _failed < FAIL_RETRY)
 
 
 def mode_of(path: str | os.PathLike) -> str:
@@ -224,6 +242,11 @@ def store_for_write(path: str | os.PathLike) -> Project | None:
         return hit if stored(hit.mode) else None
     if default_mode() != "store":
         return None
+    # one more try before refusing (the api may have just started), unless the last call failed just now
+    if not reachable() and not (_failed and time.monotonic() - _failed < 0.5) and load():
+        hit = of(path)
+        if hit is not None:
+            return hit if stored(hit.mode) else None
     if not reachable():
         raise StoreUnavailable()
     raise StoreUnavailable(f"{path} is not one of keel's projects, so keel has no place for its files.",
