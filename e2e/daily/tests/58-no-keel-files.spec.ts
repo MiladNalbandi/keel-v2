@@ -2,8 +2,8 @@
 // commit is added, init runs, then a quick flow to its end, on the fake model. Afterwards the project folder has no
 // .keel and no .codegraph, .git/info/exclude and .git/config are as before (git's own worktree/branch lines aside), and
 // every other new or changed path is in the flow's commits. keel's files are in its storage.
-// J32 (criterion 5) a project with a .keel folder from before keeps it: it is legacy, its flow reads its .keel, keel
-// asks once to move it, and a "no" is remembered.
+// J32 (criterion 5) a project with a .keel folder from before keeps it: it is legacy, reads its .keel and runs a flow.
+// (The move question is asked at start; "no" being remembered across a restart is in the api's StorageMoveApiTest.)
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -109,7 +109,7 @@ test.describe("J31/J32 where keel keeps a project's files", () => {
     expect(gitConfig(root)).toBe(config);
   });
 
-  test("J32 a project with a .keel from before keeps it, and a no to the move is remembered", async () => {
+  test("J32 a project with a .keel from before stays legacy and runs a flow", async () => {
     test.setTimeout(5 * 60_000);
     await useFakeModel();
     const root = newRepo("old", { "README.md": "# old\n" });

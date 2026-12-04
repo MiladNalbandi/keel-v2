@@ -319,5 +319,6 @@ def test_a_failed_call_at_start_is_asked_again_soon(tmp_path, monkeypatch):
     monkeypatch.setattr(projects, "_fetch", lambda: answers.pop(0) if answers else rows(tmp_path, shop="store"))
     monkeypatch.setenv("KEEL_STORAGE_DEFAULT", "store")
     assert projects.of(tmp_path / "shop") is None and not projects.reachable()      # the api was not up yet
+    monkeypatch.setattr(projects, "_failed", projects._failed - 1.0)                # a moment later
     hit = projects.store_for_write(tmp_path / "shop")                               # a write asks once more
     assert hit is not None and hit.mode == "store"

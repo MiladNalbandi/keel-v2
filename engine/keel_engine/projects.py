@@ -240,7 +240,8 @@ def store_for_write(path: str | os.PathLike) -> Project | None:
         return hit if stored(hit.mode) else None
     if default_mode() != "store":
         return None
-    if not reachable() and load():      # one more try before refusing (the api may have just started)
+    # one more try before refusing (the api may have just started), unless the last call failed just now
+    if not reachable() and not (_failed and time.monotonic() - _failed < 0.5) and load():
         hit = of(path)
         if hit is not None:
             return hit if stored(hit.mode) else None
