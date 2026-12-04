@@ -105,7 +105,9 @@ _failed = 0.0                        # when the api last failed (no new call for
 
 
 def _norm(path: str | os.PathLike) -> str:
-    return os.path.normpath(os.path.abspath(str(path)))
+    """The path as keel compares it: absolute, links resolved (macOS's /var is /private/var, a project may be added by
+    a linked path), so the api's root and the path a tool or agent names agree."""
+    return os.path.realpath(os.path.abspath(str(path)))
 
 
 def _make(row: dict) -> Project | None:

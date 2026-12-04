@@ -322,3 +322,14 @@ def test_a_failed_call_at_start_is_asked_again_soon(tmp_path, monkeypatch):
     monkeypatch.setattr(projects, "_failed", projects._failed - 1.0)                # a moment later
     hit = projects.store_for_write(tmp_path / "shop")                               # a write asks once more
     assert hit is not None and hit.mode == "store"
+
+
+def test_a_project_is_found_by_its_real_path_and_by_a_link(tmp_path):
+    real = tmp_path / "real" / "shop"
+    real.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path / "real")
+    projects.load([{"id": "shop", "root": str(link / "shop"), "storage": "store"}])   # added by the linked path
+    assert projects.of(real / "src").id == "shop"                                      # named by its real path
+    assert projects.of(link / "shop" / "src").id == "shop"
+    assert layout.keel_file(real, ".keel/specs/a.md").parts[-4:] == ("shop", "docs", "specs", "a.md")
