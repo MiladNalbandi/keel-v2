@@ -130,6 +130,12 @@ How it works and its limits: [desktop/README.md](desktop/README.md).
  done: tested commits on a new branch. keel never pushes.
 ```
 
+**keel changes nothing in your project but the work.** keel keeps a project's config, rules, specs, knowledge and flow
+state in its own storage, and its flow worktrees in its own folder: no `.keel` folder, no exclude lines. A project
+that has a `.keel` folder from before keeps working; keel offers once to move it (and asks again before deleting the
+old one). Teams that want config and rules in git turn on **Keep config and rules in the repo** in Settings. See
+[where keel keeps its files](docs/GUIDE.md#where-keel-keeps-its-files-layouts).
+
 ## What you see
 
 | Page | What it shows |
@@ -258,7 +264,7 @@ normal editors, Start a flow, and KeelBot (Ctrl+Alt+K on a selection). Build it 
 
 ## More
 
-- [Guide](docs/GUIDE.md): run modes, Tasks and Jira, logins, where keel keeps its files (keel v1 layouts), Docker mode,
+- [Guide](docs/GUIDE.md): run modes, Tasks and Jira, logins, where keel keeps its files (keel's storage, export, keel v1 layouts), Docker mode,
   MCP (read, write and admin levels), native mode without Docker (`keel2 start --native`), and how to build keel yourself
 - [Plugins](docs/GUIDE.md#plugins-and-the-marketplace): keel core, turning plugins on and off, installing and
   publishing a plugin

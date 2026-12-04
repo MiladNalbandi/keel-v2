@@ -107,7 +107,7 @@ class ProjectStorageApiTest : ApiTest() {
         val plain = Files.createTempDirectory("keel-first").resolve("plain").also { Files.createDirectories(it) }
         val withKeel = Files.createTempDirectory("keel-first").resolve("withkeel").also { Files.createDirectories(it.resolve(".keel")) }
         val repoLayout = Files.createTempDirectory("keel-first").resolve("repo").also { Files.createDirectories(it.resolve("docs/specs")) }
-        // the default today: legacy for every project
+        // the api tests pin legacy (test application.properties); keel itself defaults to store since phase 4e
         assertThat(service.firstStorage(plain)).isEqualTo("legacy")
         // with the flip: store for a folder without keel files, legacy for one that has them
         val flipped = ProjectService::class.java.getDeclaredField("props").apply { isAccessible = true }
@@ -117,9 +117,27 @@ class ProjectStorageApiTest : ApiTest() {
             assertThat(service.firstStorage(plain)).isEqualTo("store")
             assertThat(service.firstStorage(withKeel)).isEqualTo("legacy")
             assertThat(service.firstStorage(repoLayout)).isEqualTo("legacy")
+            // register writes it at once (and the eval projects' registerHidden too)
+            val added = post("/api/projects", mapOf("root" to plain.toString())).andExpect(status().isOk).json()
+            assertThat(added["storage"].asText()).isEqualTo("store")
+            assertThat(service.storageOf(service.registerHidden(withKeel, "first-hidden").id)).isEqualTo("legacy")
+            assertThat(jdbc.queryForObject("SELECT storage FROM projects WHERE root = ?", String::class.java,
+                withKeel.toAbsolutePath().normalize().toString())).isEqualTo("legacy")
         } finally {
             flipped.set(service, before)
         }
+    }
+
+    @Test
+    fun `a project that was not there at start gets its mode when its folder is back`() {
+        val (pid, root) = newProject("storage-back")
+        jdbc.update("UPDATE projects SET storage = NULL, root = ? WHERE id = ?", root.resolve("gone").toString(), pid)
+        service.fillStorage()                                           // not there: not decided
+        assertThat(service.storageOf(pid)).isEqualTo("legacy")
+        assertThat(jdbc.queryForObject("SELECT storage FROM projects WHERE id = ?", String::class.java, pid)).isNull()
+        jdbc.update("UPDATE projects SET root = ? WHERE id = ?", root.toString(), pid)
+        assertThat(service.storageOf(pid)).isEqualTo("legacy")         // back: decided now (it has no .keel; tests pin legacy)
+        assertThat(jdbc.queryForObject("SELECT storage FROM projects WHERE id = ?", String::class.java, pid)).isEqualTo("legacy")
     }
 
     @Test
