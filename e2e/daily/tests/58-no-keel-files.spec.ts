@@ -82,7 +82,9 @@ test.describe("J31/J32 where keel keeps a project's files", () => {
     const init = await finish(p.id, "init", "Set keel up");
     info.annotations.push({ type: "init", description: `${init.res.stoppedBecause} (${init.res.status})` });
     expect(init.res.stoppedBecause, "init must not fail on the fake model").not.toBe("failed");
-    expect((await api("GET", `/projects/${p.id}`)).configured, "init wrote the config (into keel's storage)").toBe(true);
+    const configured = await until("init wrote the config (into keel's storage)", async () =>
+      (await api("GET", `/projects/${p.id}`)).configured ? true : null, 30_000, 1000).catch(() => false);
+    expect(configured, `init wrote the config (init ended: ${init.res.stoppedBecause}, ${init.res.status}; gates: ${init.res.gates.join(" | ")})`).toBe(true);
 
     const flow = await finish(p.id, "quick", "Say hello in the README", { request: "Add a line 'Hello' to README.md." });
     info.annotations.push({ type: "quick", description: `${flow.res.stoppedBecause} (${flow.res.status})` });

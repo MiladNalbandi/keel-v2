@@ -280,3 +280,44 @@ def test_hide_writes_no_exclude_line_for_an_export_project(tmp_path):
     assert layout.hide(root) is False
     exclude = root / ".git" / "info" / "exclude"
     assert "/.keel" not in (exclude.read_text() if exclude.exists() else "")
+
+
+def test_no_engine_files_exclude_line_for_a_store_or_export_project(tmp_path):
+    import subprocess
+
+    from keel_engine.tools import git
+
+    projects.load(rows(tmp_path, shop="store", team="export", old="legacy"))
+    for name in ("shop", "team", "old"):
+        subprocess.run(["git", "init", "-q", str(tmp_path / name)], check=True)
+        git.exclude_engine_files(str(tmp_path / name))
+    read = lambda n: (tmp_path / n / ".git" / "info" / "exclude").read_text()
+    assert "keel v2 engine files" not in read("shop")
+    assert "keel v2 engine files" not in read("team")
+    assert "keel v2 engine files" in read("old")
+
+
+def test_a_project_added_since_the_last_answer_is_found_at_once(tmp_path, monkeypatch):
+    calls = []
+    first = rows(tmp_path, shop="store")
+    later = first + rows(tmp_path, new="store")
+
+    def fetch():
+        calls.append(1)
+        return later
+
+    projects.load(first)
+    monkeypatch.setattr(projects, "_fetch", fetch)
+    monkeypatch.setattr(projects, "_loaded", projects._loaded - 2 * projects.MISS_RETRY)
+    hit = projects.of(tmp_path / "new")
+    assert hit is not None and hit.mode == "store" and len(calls) == 1
+    assert projects.of(tmp_path / "elsewhere") is None and len(calls) == 1   # a second miss right after: no new call
+
+
+def test_a_failed_call_at_start_is_asked_again_soon(tmp_path, monkeypatch):
+    answers = [None, rows(tmp_path, shop="store")]
+    monkeypatch.setattr(projects, "_fetch", lambda: answers.pop(0) if answers else rows(tmp_path, shop="store"))
+    monkeypatch.setenv("KEEL_STORAGE_DEFAULT", "store")
+    assert projects.of(tmp_path / "shop") is None and not projects.reachable()      # the api was not up yet
+    hit = projects.store_for_write(tmp_path / "shop")                               # a write asks once more
+    assert hit is not None and hit.mode == "store"
