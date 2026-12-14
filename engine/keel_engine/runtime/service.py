@@ -682,12 +682,13 @@ class Engine:
 
     async def child_of(self, parent: str, link: dict) -> str | None:
         """#267 the child a step of [parent] already started for this link (its key, and the person's approval when one
-        chose the child's connection), newest first; None: none yet."""
+        chose the child's connection), newest first; None: none yet. #300 never a child a rewind left behind."""
         if not link.get("key"):
             return None
         async with self.conn.execute(
                 "select thread_id from keel_threads where json_extract(body, '$.parent.thread_id') = ? and "
                 "json_extract(body, '$.parent.key') = ? and coalesce(json_extract(body, '$.parent.attempt'), '') = ? "
+                "and json_extract(body, '$.parent.rewound') is null "
                 "order by created_at desc limit 1", (parent, link["key"], str(link.get("attempt") or ""))) as cur:
             row = await cur.fetchone()
         if not row:
@@ -699,6 +700,18 @@ class Engine:
             await self._set_status(child, "failed", STARTING_LOST)
             return None
         return child
+
+    async def _leave_children(self, parent: str, values: dict) -> None:
+        """#300 a rewind: the children [parent] started that the state it goes back to does not list belong to the
+        abandoned branch. Their link gets `rewound`, so child_of never hands one back to a later visit of the step (its
+        key counts the state's children, which are fewer again). The child itself and its link to the parent stay."""
+        keep = [c.get("thread_id") for c in values.get("children") or [] if c.get("thread_id")]
+        marks = ",".join("?" * len(keep))
+        await self.conn.execute(
+            "update keel_threads set body = json_set(body, '$.parent.rewound', json('true')) where "
+            "json_extract(body, '$.parent.thread_id') = ? and json_extract(body, '$.parent.rewound') is null"
+            + (f" and thread_id not in ({marks})" if keep else ""), (parent, *keep))
+        await self.conn.commit()
 
     async def start_child(self, parent: str, workflow_id: str, seed: dict, link: dict) -> str:
         """start_flow: a new thread of another workflow on the parent's project, with the parent's models, settings and
@@ -1530,6 +1543,7 @@ class Engine:
                 pass
         ctx.done_calls.clear()
         ctx.auto_seen.clear()
+        await self._leave_children(tid, target.values or {})
         from . import switches
 
         async with self._resuming.setdefault(tid, asyncio.Lock()):
