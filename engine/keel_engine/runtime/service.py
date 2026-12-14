@@ -1543,7 +1543,6 @@ class Engine:
                 pass
         ctx.done_calls.clear()
         ctx.auto_seen.clear()
-        await self._leave_children(tid, target.values or {})
         from . import switches
 
         async with self._resuming.setdefault(tid, asyncio.Lock()):
@@ -1554,6 +1553,7 @@ class Engine:
         # The code goes back with the flow: otherwise the next step would see commits from the abandoned branch.
         if goes_back:
             await asyncio.to_thread(git.git, ctx.root, "reset", "--hard", "-q", sha)
+        await self._leave_children(tid, target.values or {})   # #300 after the reset: a failed rewind marks nothing
         log.info("thread %s rewound to %s (git %s)", tid, checkpoint_id, sha)
         await self._set_status(tid, "running")
         self._launch(tid, None, self._cfg(tid, checkpoint_id))
