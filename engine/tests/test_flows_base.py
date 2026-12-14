@@ -252,6 +252,33 @@ def test_start_flow_creates_a_linked_child_and_the_parent_ends(client, repo, mon
     assert "scores double at night" in req and "run the nightly job twice" in req and "totals doubled" in req
 
 
+def test_a_rewind_before_a_start_flow_step_starts_a_new_child(client, repo, monkeypatch):
+    # #300 after a rewind to before the step, the state's children list is short again: the next visit had the key of
+    # the abandoned visit and got its child back instead of starting a new one
+    answers(monkeypatch, {"reproducer": lambda r: "REPRO: not-reproducible"})
+    w = wf([{"id": "think", "kind": "agent", "name": "think", "agent": "explorer"},
+            {"id": "hand", "kind": "code", "name": "hand to fix", "action": "start_flow", "flow": "fix",
+             "seed": {"title": "Nightly job double counts"}},
+            {"id": "after", "kind": "gate", "name": "after the hand-off"}])
+    tid = start(client, repo, workflow=w)
+    s = wait(client, tid)
+    assert s["waiting"]["step"] == "after", s
+    first = [c["thread_id"] for c in s["children"]]
+    assert len(first) == 1
+    cp = next(c for c in client.get(f"/threads/{tid}/history").json() if c["step"] == "hand")
+    client.post(f"/threads/{tid}/rewind", json={"checkpoint_id": cp["id"]}).raise_for_status()   # back to before hand
+    s = wait(client, tid)
+    assert s["waiting"]["step"] == "after", s
+    second = [c["thread_id"] for c in s["children"]]
+    assert len(second) == 1 and second != first                      # a new child, not the abandoned branch's one
+    eng = client.app.state.engine
+    old = json.loads(client.portal.call(eng._row, first[0])["body"])
+    assert old["parent"]["thread_id"] == tid                         # the old child still names its parent
+    # a retry of the new visit (a restart) still finds its own child
+    link = {"thread_id": tid, "workflow": "custom", "step": "hand", "key": "start_flow|hand||0"}
+    assert client.portal.call(eng.child_of, tid, link) == second[0]
+
+
 def test_start_flow_with_an_unknown_workflow_asks(client, repo, monkeypatch):
     answers(monkeypatch, {})
     w = wf([{"id": "think", "kind": "agent", "name": "think", "agent": "explorer"},
