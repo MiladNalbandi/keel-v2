@@ -129,7 +129,9 @@ def test_assign_checks_the_role_the_link_the_workflow_and_the_project(client):
 def test_a_lead_plans_its_team_works_the_lead_reviews_and_you_accept(client):
     put(client)
     m = assign(client, source="SHOP-142", cap_tokens=400_000)
-    assert m["status"] in ("queued", "running") and m["stage"] == "plan" and "run_key" not in m
+    # the answer is read after the lead's flow started: a fast plan (the fake model) may already have given out its
+    # missions (#289). An act role never waits as proposed; the stage it started at is checked on the start below.
+    assert m["status"] in ("queued", "running", "delegated") and "run_key" not in m
     v = wait_status(client, m["id"], "running")
     # the lead's review waits at the report gate: only a person answers it
     tid = wait_for(lambda: review_thread(client, m["id"]), what="the review flow")
@@ -149,6 +151,7 @@ def test_a_lead_plans_its_team_works_the_lead_reviews_and_you_accept(client):
     assert lead_start["workflow_id"] == "lead-intake" and lead_start["run_mode"] == "auto" and "where" not in lead_start
     assert "Source: SHOP-142" in lead_start["request"] and "- fe: Frontend engineer; workflows: small, feature, fix" in lead_start["request"]
     assert lead_start["options"]["ticket"] == "SHOP-142"
+    assert lead_start["options"]["org"]["stage"] == "plan"
     team = [s for s in client.started if s["workflow_id"] == "small"]
     assert len(team) == 2 and all(s["where"] == "worktree" and s["force"] is True for s in team)
     review = next(s for s in client.started if s["workflow_id"] == "lead-review")
@@ -275,7 +278,7 @@ def test_a_watching_role_waits_for_you_to_start_it(client):
     put(client, text=ORG.replace("    autonomy: act\n  fe:", "    autonomy: watch\n  fe:", 1))
     m = assign(client)
     assert m["status"] == "proposed" and client.started == []
-    assert client.post(f"/org/missions/{m['id']}/start").json()["status"] in ("queued", "running")
+    assert client.post(f"/org/missions/{m['id']}/start").json()["status"] in store.OPEN[1:]     # started: not proposed
     wait_for(lambda: client.started, what="the start")
 
 

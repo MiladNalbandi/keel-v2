@@ -288,6 +288,8 @@ describe("Settings › General", () => {
         "How much a flow does by itself, and when it stops for you.",
       ),
     ).toBeInTheDocument();
+    // the sections show before the settings load: wait for a row, so the checks below see the loaded page (#305)
+    const runMode = await screen.findByTestId("row-run_mode");
     for (const name of [
       "Git",
       "Notifications",
@@ -301,7 +303,7 @@ describe("Settings › General", () => {
     // the models and the budget rules have their own tabs now
     expect(screen.queryByRole("region", { name: "Models" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Budget" })).toBeNull();
-    expect(row("run_mode")).toHaveTextContent("Stops at every gate.");
+    expect(runMode).toHaveTextContent("Stops at every gate.");
     await user.click(
       within(
         screen.getByRole("group", { name: "Run mode (new flows)" }),
@@ -325,7 +327,7 @@ describe("Settings › General", () => {
     const user = userEvent.setup();
     open("#/settings/general");
     await screen.findByRole("region", { name: "Flow and gates" });
-    const pick = screen.getByRole("group", { name: "When a connected agent asks keel to do work" });
+    const pick = await screen.findByRole("group", { name: "When a connected agent asks keel to do work" });
     expect(within(pick).getByRole("button", { name: "it does the work in its own session" })).toHaveAttribute("aria-pressed", "true");
     expect(row("agent_work")).toHaveTextContent("each keel agent step is a sub-agent there");
     await user.click(within(pick).getByRole("button", { name: "keel does it; the agent comes back" }));
@@ -336,7 +338,7 @@ describe("Settings › General", () => {
     const user = userEvent.setup();
     open("#/settings/general");
     await user.click(await fold("Git"));
-    const co = screen.getByRole("group", { name: "KeelBot as co-author" });
+    const co = await screen.findByRole("group", { name: "KeelBot as co-author" });
     expect(within(co).getByRole("button", { name: "yes" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -373,7 +375,7 @@ describe("Settings › General", () => {
     await user.click(await fold("Git"));
     await user.click(
       within(
-        screen.getByRole("group", { name: "Ideas for Branch name" }),
+        await screen.findByRole("group", { name: "Ideas for Branch name" }),
       ).getByRole("button", { name: "{user}/{slug}" }),
     );
     await waitFor(() =>
@@ -477,8 +479,9 @@ describe("Settings › Models & keys: the models", () => {
         /Not set: the fake model never runs a real flow/,
       ),
     ).toHaveClass("is-warn");
+    // the project's own settings may come after Every project's (#305)
     expect(
-      within(cheap).getByText("changed for ludus-engine"),
+      await within(cheap).findByText("changed for ludus-engine"),
     ).toBeInTheDocument();
   });
 
