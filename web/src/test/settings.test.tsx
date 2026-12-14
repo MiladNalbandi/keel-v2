@@ -288,6 +288,8 @@ describe("Settings › General", () => {
         "How much a flow does by itself, and when it stops for you.",
       ),
     ).toBeInTheDocument();
+    // the sections show before the settings load: wait for a row, so the checks below see the loaded page (#305)
+    const runMode = await screen.findByTestId("row-run_mode");
     for (const name of [
       "Git",
       "Notifications",
@@ -301,8 +303,7 @@ describe("Settings › General", () => {
     // the models and the budget rules have their own tabs now
     expect(screen.queryByRole("region", { name: "Models" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Budget" })).toBeNull();
-    // the sections show before the settings load: wait for the row (#305)
-    expect(await screen.findByTestId("row-run_mode")).toHaveTextContent("Stops at every gate.");
+    expect(runMode).toHaveTextContent("Stops at every gate.");
     await user.click(
       within(
         screen.getByRole("group", { name: "Run mode (new flows)" }),

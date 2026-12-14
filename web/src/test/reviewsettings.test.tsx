@@ -62,6 +62,14 @@ const TWO = [
   { name: "tests, the description and design", focus: "would the tests fail", lenses: ["config-secrets"] },
 ];
 
+
+/** The page disables its controls while a save is on its way (#305): wait until this one takes a click again. */
+const enabled = <T extends HTMLElement>(get: () => T) =>
+  waitFor(() => {
+    const el = get();
+    expect(el).toBeEnabled();
+    return el;
+  });
 describe("Settings › Review", () => {
   it("0.18.74 shows the project's Code Review threads settings (moved from General)", async () => {
     db.plugins.review = true;
@@ -202,9 +210,9 @@ describe("Settings › Review", () => {
     expect(screen.getByTestId("rv-find-text")).toHaveTextContent("Three keel reviewers read the change (A: correctness and security, B: tests, the description and design, C: your own reviewer).");
 
     // a lens on, on reviewer B
-    await userEvent.click(screen.getByRole("checkbox", { name: "Silent failure on" }));
+    await userEvent.click(await enabled(() => screen.getByRole("checkbox", { name: "Silent failure on" })));
     await waitFor(() => expect((saved.at(-1)!.reviewers as { lenses: string[] }[])[0].lenses).toContain("silent-failure"));
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Reviewer for Silent failure" }), "B");
+    await userEvent.selectOptions(await enabled(() => screen.getByRole("combobox", { name: "Reviewer for Silent failure" })), "B");
     await waitFor(() => expect((saved.at(-1)!.reviewers as { lenses: string[] }[])[1].lenses).toContain("silent-failure"));
 
     // a new lens: a file of the project, on reviewer C
@@ -219,10 +227,10 @@ describe("Settings › Review", () => {
     expect(await screen.findByText(".keel/lenses/money-rounding.md")).toBeInTheDocument();
 
     // the fix: ask each time
-    await userEvent.click(screen.getByRole("radio", { name: /ask me each time/ }));
+    await userEvent.click(await enabled(() => screen.getByRole("radio", { name: /ask me each time/ })));
     await waitFor(() => expect(saved.at(-1)).toMatchObject({ fix: { flow: "ask" } }));
 
-    await userEvent.click(screen.getByRole("button", { name: "Back to keel's default" }));
+    await userEvent.click(await enabled(() => screen.getByRole("button", { name: "Back to keel's default" })));
     await waitFor(() => expect(saved.at(-1)).toEqual({ reset: true }));
     await waitFor(() => expect(within(count).getByRole("radio", { name: "2" })).toHaveAttribute("aria-checked", "true"));
   });
