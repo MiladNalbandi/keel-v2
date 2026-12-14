@@ -185,7 +185,8 @@ describe("Settings › Review", () => {
     location.hash = "#/settings/review";
     render(<App />);
     expect(await screen.findByRole("heading", { level: 1, name: "Review" })).toBeInTheDocument();
-    const count = screen.getByRole("radiogroup", { name: "Number of reviewers" });
+    // the heading shows before the review setup loads: wait for its controls (#305)
+    const count = await screen.findByRole("radiogroup", { name: "Number of reviewers" });
     expect(within(count).getByRole("radio", { name: "2" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("rv-find-text")).toHaveTextContent(
       "Two keel reviewers read the change (A: correctness and security, B: tests, the description and design).",
