@@ -597,8 +597,9 @@ class SlackPowersApiTest : ApiTest() {
         assertThat(sent["decision"].asText()).isEqualTo("approve")
         assertThat(sent["why"].asText()).isEqualTo("I read it and it is right")
         assertThat(sent["by"].asText()).isEqualTo("slack:Ann (UANN1)")
-        val logged = get("/api/plugins/slack").json()["log"][0]
-        assertThat(logged["what"].asText()).contains("normally keeps")
+        // the row is written after the answer reaches the flow, and the log keeps the earlier tests' rows: wait for it (#305)
+        eventually { get("/api/plugins/slack").json()["log"][0]["what"].asText().contains("normally keeps") }
+        assertThat(get("/api/plugins/slack").json()["log"][0]["who"].asText()).isEqualTo("Ann (UANN1)")
     }
 
     @Test
