@@ -45,6 +45,8 @@ keel:
   # 0.18.66 the daily check for a newer release (updates/ReleaseCheck): the repo keel is built from, or a whole link
   release-repo: ${KEEL_RELEASE_REPO:MiladNalbandi/keel-v2}
   release-check-url: ${KEEL_RELEASE_CHECK_URL:}
+  # #295 KEEL_UPDATE_CHECK=0 turns the release check off (no network call, no update notice); the daily e2e sets it
+  update-check: ${KEEL_UPDATE_CHECK:1}
 
 logging:
   level:

@@ -1368,6 +1368,8 @@ Product is inside every full image, off until you turn it on, and `keel2 update`
 newest release; the notice names the new tag (`KEEL_IMAGE=ghcr.io/miladnalbandi/keel-v2:<new version> keel2
 update`), which an older `keel2` script needs. `KEEL_IMAGE=<image> keel2 update` pins any version on purpose. A failed check is silent; the Updates part says
 "could not check: <why>". `KEEL_RELEASE_REPO` (owner/name) or `KEEL_RELEASE_CHECK_URL` change where keel looks.
+`KEEL_UPDATE_CHECK=0` turns the check off for the whole keel: no network call (not even **Check now**) and no notice
+(for test runs and offline machines; the default is on).
 
 ### Resources
 

@@ -55,6 +55,8 @@ export KEEL_NAME="$NAME" KEEL_VOLUME="$VOLUME" KEEL2_HOME="$work/k2" XDG_CONFIG_
 export PORT="$(free_port)"
 [ "$PORT" != 8088 ] || PORT="$(free_port)"
 export KEEL_OPEN=0 KEEL_YES=1 KEEL_NATIVE_CLIS=0 NO_COLOR=1
+# #295 no release check: a keel released while this runs an older build would put its update notice over the journeys
+export KEEL_UPDATE_CHECK=0
 if [ "$real" = 1 ]; then export KEEL_E2E_REAL=1; unset KEEL_FAKE KEEL_FAKEONREALPROJECTS
 else export KEEL_FAKE=1 KEEL_FAKEONREALPROJECTS=true; fi
 export KEEL_GITHUB_LOGIN_GH="$here/bin/gh-fake"

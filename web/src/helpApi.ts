@@ -62,6 +62,8 @@ export type UpdatesView = {
   native: boolean;
   /** 0.27.0 keel runs in the keel desktop app: no update command, the new app is a download from `url` */
   desktop?: boolean;
+  /** #295 KEEL_UPDATE_CHECK=0: the release check is off for this keel */
+  off?: boolean;
   command: string;
   command_why: string;
 };
