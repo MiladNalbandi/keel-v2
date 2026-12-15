@@ -157,20 +157,20 @@ class UpdatesApiTest : ApiTest() {
         ReleaseCheck(kv, mapper, build, "MiladNalbandi/keel-v2", "", true, switch).also { c -> c.source = ReleaseSource { url -> calls += url; release("v99.0.4") } }
 
     @Test
-    fun `KEEL_UPDATE_CHECK=0 turns the check off - no network call, no notice, keel_health names nothing`() {
+    fun `KEEL_UPDATE_CHECK=0 turns the check off - no network call, no notice, no newer version, the view says why`() {
         // a newer release kept from before the switch was set
         kv.put(ReleaseCheck.CACHE_KEY, ReleaseCache(Release("99.0.4"), Instant.now().minusSeconds(30 * 3600).toString()))
         for (value in listOf("0", "false", "OFF", " no ")) {
             val off = checkWith(value)
             assertThat(off.enabled).describedAs(value).isFalse()
-            off.tick()
-            Thread.sleep(100)
+            off.tick()   // the off path returns before it reaches the worker thread
             assertThat(off.checkNow().error).isEqualTo(ReleaseCheck.OFF_WHY)
             assertThat(calls).describedAs(value).isEmpty()
             assertThat(off.newerVersion()).isNull()
             val v = off.view()
             assertThat(v.newer).isFalse()
             assertThat(v.off).isTrue()
+            assertThat(v.error).isEqualTo(ReleaseCheck.OFF_WHY)
         }
         // checkNow while off keeps nothing new: the kept answer is the one from before
         assertThat(kv.get<ReleaseCache>(ReleaseCheck.CACHE_KEY)?.error).isNull()
@@ -189,5 +189,6 @@ class UpdatesApiTest : ApiTest() {
         assertThat(calls).hasSize(1)
         assertThat(on.newerVersion()).isEqualTo("99.0.4")
         assertThat(on.view().off).isFalse()
+        assertThat(on.view().error).isNull()
     }
 }

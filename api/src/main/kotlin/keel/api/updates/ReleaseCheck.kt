@@ -157,7 +157,7 @@ class ReleaseCheck(
         return UpdatesView(
             current = version, latest = latest, newer = enabled && latest != null && Semver.newer(latest, version), name = r?.name,
             notes = r?.notes ?: "", url = r?.url ?: "https://github.com/${repo.trim()}/releases",
-            publishedAt = r?.publishedAt, checkedAt = c.checkedAt, error = c.error, checkDaily = s.checkDaily,
+            publishedAt = r?.publishedAt, checkedAt = c.checkedAt, error = if (!enabled) OFF_WHY else c.error, checkDaily = s.checkDaily,
             channel = channel, edition = edition, image = image, native = native, desktop = desktop, off = !enabled, command = command, commandWhy = why,
         )
     }
