@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
-  ApiError, clock, errorParts, followsFocus, go, keyLabel, Markdown, mergeSteps, ModelPicker, modelLabel, ProviderIcon, provLabel, rankFiles, shareFocus, StepView,
+  ApiError, clock, errorParts, get, followsFocus, go, keyLabel, Markdown, mergeSteps, ModelPicker, modelLabel, ProviderIcon, provLabel, rankFiles, shareFocus, StepView,
   UI_FOCUS_EVENT, useApp, useLoad, usePages, useWide, type UiFocus, AskKeelBot, ANSWERS_PREFIX, sourceRef, type AskOptions,
   type AnswerSource, type GraphHit, type HelperCommand, type HelperDone, type HelperMention, type HelperMessage, type HelperMode,
   type HelperSelection, type HelperSession, type JobStep, type Model,
@@ -718,6 +718,16 @@ export function HelperPanel({ pid, openFile, selection, onClearSelection, onOpen
     if (open) setListOpen(true);
   };
 
+  // #335 the person's own connected session (Claude Code, Copilot CLI, Codex, OpenCode) answers on their own plan
+  const [live, setLive] = useState<{ id: string; client: string } | null>(null);
+  useEffect(() => {
+    if (!showModel || !pid) return;
+    let gone = false;
+    get<{ connected: { id: string; client: string } | null }>(`/sessions?project=${encodeURIComponent(pid)}`)
+      .then((v) => { if (!gone) setLive(v.connected ?? null); }, () => undefined);
+    return () => { gone = true; };
+  }, [showModel, pid]);
+
   const setModel = async (m: Model) => {
     try {
       const id = await ensureSession();
@@ -827,6 +837,12 @@ export function HelperPanel({ pid, openFile, selection, onClearSelection, onOpen
         <div className="hp-model">
           <ModelPicker id="hp-model" value={model ?? { provider: "claude", mode: "api", model: "sonnet" }}
             onChange={(m) => void setModel(m)} />
+          {(model as { provider?: string } | undefined)?.provider === "session"
+            ? <p className="hp-hint hp-own">Your connected session answers{live ? ` (${live.client})` : ", but none is connected now"}, on your own plan.</p>
+            : live
+              ? <button type="button" className="hp-tb hp-own" onClick={() => void setModel({ provider: "session", mode: "session", model: live.client } as unknown as Model)}>
+                  Use your connected session · {live.client}</button>
+              : <p className="hp-hint hp-own">Connect your agent (Claude Code with keel's MCP) to let it answer here on your own plan.</p>}
           <p className="hp-hint">Every model continues this chat's own session.</p>
         </div>
       )}
