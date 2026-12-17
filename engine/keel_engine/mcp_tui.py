@@ -327,6 +327,29 @@ def keelbot_ask(api: KeelApi, text: str, project: str | None = None, chat: str |
     return f"KeelBot is still at it (chat {sid}). keel_agent {sid} shows its answer when it is there."
 
 
+def keelbot_ask_here(api: KeelApi, text: str, project: str, chat: str | None = None, mode: str = "ask",
+                     client: str = "") -> str:
+    """#335 KeelBot's answer in this agent's own connected session: the chat runs on the session (a work order, the same
+    path as a flow's agent step), so nothing waits here; keel_session_next hands out the order at once."""
+    if mode not in ("ask", "edit", "fix", "side"):
+        raise ApiError("mode is ask (it reads), edit (it changes the project folder, no flow needed), fix (at a gate, under "
+                       "its phase's rules) or side (its own worktree).")
+    p = _project(api, project)
+    base = f"/projects/{p['id']}/helper/sessions"
+    model = {"provider": "session", "mode": "session", "model": client or "connected session"}
+    if chat:
+        api.patch(f"{base}/{_q(chat)}", {"model": model})
+        sid = chat
+    else:
+        sid = (api.post(base, {"mode": mode, "title": text.strip()[:60], "model": model}) or {})["id"]
+    api.post(f"{base}/{_q(sid)}/turn", {"text": text})
+    return (f"[KeelBot · chat {sid}] runs here, in your own session (the project's setting; run='keel' lets keel's own "
+            f"model answer). Call keel_session_next now: it hands out KeelBot's work order (flow {sid}). Run it as a "
+            f"sub-agent with its role and instructions ({mode} mode"
+            + (", read only" if mode == "ask" else "") + f"), then keel_session_done(flow='{sid}', order=<its id>, "
+            f"summary=<the sub-agent's whole answer>). The answer shows in KeelBot's chat; keel_agent {sid} reads it.")
+
+
 def keelbot_chats(api: KeelApi, project: str | None = None, limit: int = 20) -> str:
     p = _project(api, project)
     rows = sorted(api.get(f"/projects/{p['id']}/helper/sessions") or [], key=lambda s: s.get("updated_at") or "", reverse=True)

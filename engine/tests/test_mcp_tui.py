@@ -198,3 +198,16 @@ async def test_a_side_agent_says_which_model_it_runs_on(stub):
     assert ("PATCH", "/api/projects/shop/helper/sessions/s-1",
             {"model": {"provider": "claude", "mode": "api", "model": "claude-opus-5-5"}}) in stub.calls
     assert "asked for in this call" in text
+
+
+def test_keelbot_ask_here_runs_on_the_own_session_and_waits_for_nothing(stub):
+    """#335 keel_keelbot_ask from a connected agent: the chat runs on its own session; keel hands back at once and
+    points at keel_session_next (waiting here would block the session that must run the work order)."""
+    from keel_engine import mcp_tui as tui
+
+    text = tui.keelbot_ask_here(stub.api, "where does it start?", "shop", None, "ask", "Claude Code")
+    made = next(b for m, p, b in stub.calls if m == "POST" and p == "/api/projects/shop/helper/sessions")
+    assert made["model"] == {"provider": "session", "mode": "session", "model": "Claude Code"}
+    assert ("POST", "/api/projects/shop/helper/sessions/s-1/turn", {"text": "where does it start?"}) in stub.calls
+    assert "keel_session_next" in text and "flow='s-1'" in text and "read only" in text
+    assert not [c for c in stub.calls if c[0] == "GET" and c[1] == "/api/projects/shop/helper/sessions/s-1"]
