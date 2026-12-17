@@ -86,6 +86,8 @@ from .chat.prompt import (  # noqa: F401 - re-exported: the routes and the tests
     _pointing, _shell_block, _transcript,
 )
 from .chat import branch_facts, folder_branch
+from .chat import on_session as on_own
+from keel_engine.models.connection import NotConnected
 from .chat.toolevents import (  # noqa: F401 - re-exported: the routes and the tests reach them through helper
     commands, FILE_TOOL, SHELL_TOOLS, THINKING_MAX, tool_event, TOOL_KINDS, TOOL_OUTPUT_MAX, TOOL_SUMMARY_MAX,
     _first_line, _line_count, _MORE_LINES, _STAT, _thinking_data,
@@ -379,6 +381,9 @@ class HelperRunner:
         project, mode = s["project"], s["mode"]
         root = workdir(s)               # a side session works in its worktree, never the project folder
         model = self.pinned.get(sid) or models.effective(s["model"])
+        if on_own.is_session(s.get("model")) or on_own.is_session(model):
+            # #335 the person's own connected session answers: a work order for it (chat/on_session.py)
+            model = on_own.resolve(s.get("model") or model, project)
         provider = model["provider"]
         keys = dict(body.get("keys") or {})
         counter = {"n": 0}
@@ -579,9 +584,16 @@ class HelperRunner:
                 req.guard_ctx = gfile.path
                 if session and not resume:
                     update(sid, engine_session=session)
+                if on_own.is_session(model) and not model.get("session"):
+                    raise NotConnected(on_own.NOT_CONNECTED, model)
                 res = await models.runner_for(model).run(req, emit)
         except asyncio.CancelledError:
             status, err = "stopped", "Stopped."
+        except NotConnected as exc:
+            # #335 no connected session (or it went away while it worked): said once, never a switch to another model
+            why = exc.why if exc.why == on_own.NOT_CONNECTED else on_own.GONE.format(why=exc.why)
+            status, err = "failed", why
+            emit("error", why, ok=False)
         except Exception as exc:  # the panel shows it; the session stays usable
             status, err = "failed", f"{exc}{(' ' + exc.hint) if getattr(exc, 'hint', '') else ''}"
             emit("error", err[:2000], ok=False)

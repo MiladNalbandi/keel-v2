@@ -1292,7 +1292,8 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
 
     @reg(rw)
     async def keel_keelbot_ask(text: str, chat: str | None = None, mode: Literal["ask", "edit", "fix", "side"] = "ask", wait: int = 120,
-                               project: str | None = None, ctx: Context | None = None) -> str:
+                               project: str | None = None, run: Literal["here", "keel"] | None = None,
+                               ctx: Context | None = None) -> str:
         """Ask KeelBot, keel's own assistant that knows the project, its flows and keel's rules: a new chat, or `chat` to go
         on. ask only reads; edit changes the project folder with no flow (a command that changes something asks the person
         in keel first); fix changes files under keel's rules while a flow waits; side works in its own worktree. Waits
@@ -1301,6 +1302,22 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
         person, then call this again with chat and that text (a label per question, a list joined with "; ", or their
         own words). When a command fails KeelBot does not run it again unchanged: it says why in one line and offers 2
         to 4 ways forward as such a card, the safe one recommended; the person picks, nobody retries blindly."""
+        own = session_state.get("id")
+        if run != "keel":
+            # #335 like keel_start_flow (#325): by default KeelBot's answer runs here, in this agent's own session (the
+            # project's setting); keel hands back at once, the work order comes with keel_session_next
+            try:
+                proj = (await anyio.to_thread.run_sync(lambda: _project(api, project)))["id"]
+                if run == "here" or await anyio.to_thread.run_sync(lambda: agent_work(api, proj)) == "here":
+                    if not own:
+                        mine, client = _as(ctx, "keel_keelbot_ask")
+                        await anyio.to_thread.run_sync(lambda: sess._open(mine, proj, client, session_state))
+                        own = session_state.get("id")
+                    if own:
+                        return await act(ctx, "keel_keelbot_ask", "ask KeelBot here", tui.keelbot_ask_here, api, text,
+                                         proj, chat, mode, str(session_state.get("client") or ""))
+            except ApiError:
+                pass
         return await act(ctx, "keel_keelbot_ask", "ask KeelBot", tui.keelbot_ask, api, text, project, chat, mode, wait)
 
     @reg(ro)
