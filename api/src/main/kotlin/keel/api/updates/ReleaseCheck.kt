@@ -50,6 +50,8 @@ data class UpdatesView(
     val native: Boolean,
     /** 0.27.0 keel runs in the keel desktop app (KEEL_DESKTOP=1): a new version is a new download of the app. */
     val desktop: Boolean,
+    /** #295 KEEL_UPDATE_CHECK=0: the release check is off for this keel (no network call, no notice). */
+    val off: Boolean,
     val command: String,
     val commandWhy: String,
 )
@@ -72,6 +74,9 @@ fun interface ReleaseSource {
  * check is silent; Settings › Access › Updates says "could not check: <why>". With "check every day" off keel makes no
  * network call at all (only a person's Check now does).
  * KEEL_RELEASE_REPO (owner/name) or KEEL_RELEASE_CHECK_URL (a whole link: http(s) or file:, for tests) say where.
+ * #295 KEEL_UPDATE_CHECK=0 (or false/off/no) turns the whole check off for this keel: no tick, no network call (not even
+ * Check now), and no notice (newer is false, keel_health names no newer version). The daily e2e sets it, so a release
+ * made while it runs an older build cannot cover the page. Default: on.
  */
 @Service
 class ReleaseCheck(
@@ -81,8 +86,12 @@ class ReleaseCheck(
     @Value("\${keel.release-repo:MiladNalbandi/keel-v2}") private val repo: String,
     @Value("\${keel.release-check-url:}") private val checkUrl: String,
     @Value("\${keel.release-check.scheduler:true}") private val scheduler: Boolean,
+    @Value("\${keel.update-check:1}") updateCheck: String,
 ) {
     val version: String = build.ifAvailable?.version ?: "dev"
+
+    /** #295 false with KEEL_UPDATE_CHECK=0/false/off/no: keel never asks for a release and shows no notice. */
+    val enabled: Boolean = updateCheck.trim().lowercase() !in OFF
 
     /** Where the check reads. Tests put a stand-in here. */
     @Volatile var source: ReleaseSource = ReleaseSource { url -> download(url, version) }
@@ -106,11 +115,12 @@ class ReleaseCheck(
     fun cache(): ReleaseCache = kv.get<ReleaseCache>(CACHE_KEY) ?: ReleaseCache()
 
     /** The newer version keel found, or null (none, not checked yet, or keel's own version is not a release). */
-    fun newerVersion(): String? = cache().release?.version?.takeIf { Semver.newer(it, version) }
+    fun newerVersion(): String? = if (!enabled) null else cache().release?.version?.takeIf { Semver.newer(it, version) }
 
     /** Checks now, on this thread (a person's Check now; the tick calls it on its own thread). Never throws. */
     fun checkNow(): ReleaseCache {
         val before = cache()
+        if (!enabled) return before.copy(error = OFF_WHY)
         val next = try {
             val release = parse(mapper.readTree(source.fetch(url)))
             ReleaseCache(release, Time.now(), null)
@@ -125,7 +135,7 @@ class ReleaseCheck(
     /** Every hour: when "check every day" is on and the last check is older than a day, a check on its own thread. */
     @Scheduled(fixedDelayString = "\${keel.release-check.tick-ms:3600000}", initialDelayString = "\${keel.release-check.first-ms:90000}")
     fun tick() {
-        if (!scheduler || !settings().checkDaily || !due(cache(), Instant.now())) return
+        if (!enabled || !scheduler || !settings().checkDaily || !due(cache(), Instant.now())) return
         if (!running.compareAndSet(false, true)) return
         worker.execute {
             try { checkNow() } finally { running.set(false) }
@@ -145,10 +155,10 @@ class ReleaseCheck(
         val latest = r?.version
         val (command, why) = Command.of(latest, channel, edition, image, native, desktop)
         return UpdatesView(
-            current = version, latest = latest, newer = latest != null && Semver.newer(latest, version), name = r?.name,
+            current = version, latest = latest, newer = enabled && latest != null && Semver.newer(latest, version), name = r?.name,
             notes = r?.notes ?: "", url = r?.url ?: "https://github.com/${repo.trim()}/releases",
-            publishedAt = r?.publishedAt, checkedAt = c.checkedAt, error = c.error, checkDaily = s.checkDaily,
-            channel = channel, edition = edition, image = image, native = native, desktop = desktop, command = command, commandWhy = why,
+            publishedAt = r?.publishedAt, checkedAt = c.checkedAt, error = if (!enabled) OFF_WHY else c.error, checkDaily = s.checkDaily,
+            channel = channel, edition = edition, image = image, native = native, desktop = desktop, off = !enabled, command = command, commandWhy = why,
         )
     }
 
@@ -156,6 +166,9 @@ class ReleaseCheck(
         const val SETTINGS_KEY = "updates.settings"
         const val CACHE_KEY = "updates.release"
         val CHANNELS = listOf("stable")
+        /** KEEL_UPDATE_CHECK values that turn the release check off */
+        val OFF = setOf("0", "false", "off", "no")
+        const val OFF_WHY = "the release check is off (KEEL_UPDATE_CHECK=0)"
         /** the release notes keel keeps (Markdown); the rest is on GitHub */
         const val NOTES_MAX = 20_000
         private const val BODY_MAX = 1_000_000

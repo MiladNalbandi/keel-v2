@@ -2,6 +2,7 @@ package keel.api
 
 import keel.api.common.KvStore
 import keel.api.updates.Command
+import keel.api.updates.Release
 import keel.api.updates.ReleaseCache
 import keel.api.updates.ReleaseCheck
 import keel.api.updates.ReleaseSource
@@ -11,7 +12,9 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.info.BuildProperties
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.Instant
 
@@ -19,6 +22,7 @@ import java.time.Instant
 class UpdatesApiTest : ApiTest() {
     @Autowired lateinit var check: ReleaseCheck
     @Autowired lateinit var kv: KvStore
+    @Autowired lateinit var build: ObjectProvider<BuildProperties>
 
     private val calls = mutableListOf<String>()
     private lateinit var before: ReleaseSource
@@ -146,5 +150,45 @@ class UpdatesApiTest : ApiTest() {
             .isEqualTo("KEEL_IMAGE=$repo:latest keel2 update")
         assertThat(Command.of("0.18.66", "stable", "full", null, true).first).isEqualTo("keel2 update")
         assertThat(Command.repoOf("registry.example:5000/team/keel-v2:0.18.64")).isEqualTo("registry.example:5000/team/keel-v2")
+    }
+
+    /** #295 a release check with the scheduler on (unlike the test context's) and KEEL_UPDATE_CHECK set to [switch]. */
+    private fun checkWith(switch: String) =
+        ReleaseCheck(kv, mapper, build, "MiladNalbandi/keel-v2", "", true, switch).also { c -> c.source = ReleaseSource { url -> calls += url; release("v99.0.4") } }
+
+    @Test
+    fun `KEEL_UPDATE_CHECK=0 turns the check off - no network call, no notice, no newer version, the view says why`() {
+        // a newer release kept from before the switch was set
+        kv.put(ReleaseCheck.CACHE_KEY, ReleaseCache(Release("99.0.4"), Instant.now().minusSeconds(30 * 3600).toString()))
+        for (value in listOf("0", "false", "OFF", " no ")) {
+            val off = checkWith(value)
+            assertThat(off.enabled).describedAs(value).isFalse()
+            off.tick()   // the off path returns before it reaches the worker thread
+            assertThat(off.checkNow().error).isEqualTo(ReleaseCheck.OFF_WHY)
+            assertThat(calls).describedAs(value).isEmpty()
+            assertThat(off.newerVersion()).isNull()
+            val v = off.view()
+            assertThat(v.newer).isFalse()
+            assertThat(v.off).isTrue()
+            assertThat(v.error).isEqualTo(ReleaseCheck.OFF_WHY)
+        }
+        // checkNow while off keeps nothing new: the kept answer is the one from before
+        assertThat(kv.get<ReleaseCache>(ReleaseCheck.CACHE_KEY)?.error).isNull()
+    }
+
+    @Test
+    fun `without the switch (or with 1) the check is on - the tick asks the source and the notice shows`() {
+        // the app itself runs without KEEL_UPDATE_CHECK: on
+        assertThat(check.enabled).isTrue()
+        assertThat(get("/api/updates").json()["off"].asBoolean()).isFalse()
+        val on = checkWith("1")
+        assertThat(on.enabled).isTrue()
+        on.tick()
+        val until = System.currentTimeMillis() + 5_000
+        while (on.cache().release == null && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertThat(calls).hasSize(1)
+        assertThat(on.newerVersion()).isEqualTo("99.0.4")
+        assertThat(on.view().off).isFalse()
+        assertThat(on.view().error).isNull()
     }
 }
