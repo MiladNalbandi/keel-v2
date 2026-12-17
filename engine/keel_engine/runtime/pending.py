@@ -21,6 +21,8 @@ from ..models import connection as conn_mod
 
 NOT_CONNECTED = "not_connected"
 NEEDS_SWITCH = "needs_switch"
+# #271 the not-connected pause's answer once the connection is set up
+RETRY_LABEL = "I set it up: check again"
 KIND = "connection"          # the question kind: run_mode never answers a needs_switch one (PERSON)
 
 
@@ -80,12 +82,14 @@ def question(comp, step, pend: dict) -> tuple[dict, str]:
         return q, KIND
     title = f"{pend.get('connection')}: not connected"
     q = {"step": step.id, "kind": KIND, "title": title,
-         "detail": (f"{pend.get('why')} Add it in Settings › Models & keys and try again, or stop the flow. keel does not "
-                    "switch to another connection by itself."),
+         # #271 the answer is to set the connection up first: the button says so (a plain "Try again" fails the same way)
+         "detail": (f"{pend.get('why')} First add it in Settings › Models & keys, then press \"{RETRY_LABEL}\"; or stop "
+                    "the flow. keel does not switch to another connection by itself."),
          "options": ["approve", "reject"], "choices": ["retry", "stop"],
-         "choice_info": [{"name": "retry", "label": "Try again", "why": "none", "description": "check the connection again"},
+         "choice_info": [{"name": "retry", "label": RETRY_LABEL, "why": "none",
+                          "description": "after you set it up in Settings › Models & keys: check the connection again"},
                          {"name": "stop", "label": "Stop the flow", "why": "optional", "description": "stop here"}],
-         "labels": {"approve": "Try again", "reject": "Stop the flow"}, "pending": NOT_CONNECTED,
+         "labels": {"approve": RETRY_LABEL, "reject": "Stop the flow"}, "pending": NOT_CONNECTED,
          "summary": [f"✕ {pend.get('why')}"]}
     return q, "failure"
 

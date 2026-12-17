@@ -112,6 +112,7 @@ def test_a_connection_that_is_not_there_stops_and_asks_even_in_auto_mode(client,
     s = wait(client, tid)
     w = s["waiting"]
     assert w["kind"] == "connection" and "not connected" in w["title"] and "no API key for Anthropic" in w["detail"], w
+    assert w["labels"]["approve"] == "I set it up: check again" and "First add it in Settings" in w["detail"], w  # #271
     assert sm.runs == []                                   # no call at all, and never OpenAI or the fake model
     # try again with the key: the step runs, on Anthropic
     s = decide(client, tid, payload={"choice": "retry", "question_id": w["id"]}, keys={"claude": "sk-ant", "codex": "o"})
