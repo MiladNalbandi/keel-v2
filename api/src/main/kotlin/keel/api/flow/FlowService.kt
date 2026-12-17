@@ -348,8 +348,10 @@ class FlowService(
         var start = buildStart(pid, workflowId, title, acs, cap, model, connection, options)
         // #267 a connection that is not set up is refused here, by name (the engine checks a session's); #271 before
         // any branch is made, naming the agents that would call it; a flow without agent steps needs no key
+        // (a start_flow step's child starts inside the engine, never through here: it counts as calling the connection)
         val byOthers = if (options?.get("runner") == "session") SESSION_AGENTS else emptySet()
-        start.connection?.let { conns.requireReady(it, flowAgents(start, byOthers)) }
+        val callers = flowAgents(start, byOthers) + start.workflow.steps.mapNotNull { st -> st.flow?.let { "the $it flow" } }.distinct()
+        start.connection?.let { conns.requireReady(it, callers) }
         // B7 a start that named no branch mode: ship and the other flows that finish the folder's branch continue it
         val mode = if (branch == DEFAULT_BRANCH) defaultBranch(workflowId, start.workflow.basedOn) else branch
         val root = Paths.get(start.root)

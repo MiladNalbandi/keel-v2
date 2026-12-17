@@ -145,7 +145,8 @@ class FlowConnections(
 
     /**
      * Refuses a start on a connection that is not set up (409), naming the ones that are. #271 [agents]: the flow's agents
-     * that would call it (null: not known); none (a flow of checks only) calls no model, so nothing is refused.
+     * that would call it (null: not known, so a connection that is not set up is refused); an empty list (a flow of
+     * checks only, no agent and no child flow) calls no model, so nothing is refused.
      */
     fun requireReady(conn: Map<String, Any?>, agents: List<String>? = null) {
         if (agents != null && agents.isEmpty()) return

@@ -65,6 +65,25 @@ class FlowConnectionApiTest : ApiTest() {
     }
 
     @Test
+    fun `#271 a flow whose only work is a child flow is refused without a key`() {
+        delete("/api/secrets/ANTHROPIC_API_KEY")
+        val handOver = engine.featureTemplate + mapOf("id" to "hand-over", "name" to "hand-over (keel)",
+            "steps" to listOf(mapOf("id" to "to_fix", "kind" to "start_flow", "name" to "to fix", "flow" to "fix", "phase" to "ship")),
+            "yaml" to "id: hand-over\nname: hand-over (keel)\nsteps: []\n")
+        engine.extraTemplates += handOver
+        try {
+            val (pid, _) = newProject("no-key-child-flow")
+            put("/api/projects/$pid/settings", mapOf("default_model" to mapOf("provider" to "claude", "mode" to "api", "model" to "sonnet")))
+                .andExpect(status().isOk)
+            val err = post("/api/projects/$pid/flows", mapOf("workflow_id" to "hand-over", "title" to "Hand over"))
+                .andExpect(status().isConflict).json()
+            assertThat(err["error"].asText()).contains("no API key for Anthropic").contains("the fix flow")
+        } finally {
+            engine.extraTemplates -= handOver
+        }
+    }
+
+    @Test
     fun `an unknown connection and a start model on another connection are refused`() {
         val (pid, _) = newProject("conn-bad")
         post("/api/projects/$pid/flows", mapOf("workflow_id" to "feature", "title" to "x", "connection" to "mistral"))
