@@ -143,11 +143,17 @@ class FlowConnections(
         }
     }
 
-    /** Refuses a start on a connection that is not set up (409), naming the ones that are. */
-    fun requireReady(conn: Map<String, Any?>) {
+    /**
+     * Refuses a start on a connection that is not set up (409), naming the ones that are. #271 [agents]: the flow's agents
+     * that would call it (null: not known); none (a flow of checks only) calls no model, so nothing is refused.
+     */
+    fun requireReady(conn: Map<String, Any?>, agents: List<String>? = null) {
+        if (agents != null && agents.isEmpty()) return
         val why = notReady(conn) ?: return
         val ok = ready().joinToString { it["label"] as String }.ifBlank { "none yet" }
-        throw Conflict(why, "Set it up in Settings › Models & keys, or pick a connected one: $ok.")
+        val who = agents?.let { " These agents of the flow would call it: ${it.joinToString()}." } ?: ""
+        throw Conflict(why + who, "Set it up in Settings › Models & keys, start this flow on another model or a connected one ($ok), " +
+            "or on a connected session where the flow allows it.")
     }
 
     /**

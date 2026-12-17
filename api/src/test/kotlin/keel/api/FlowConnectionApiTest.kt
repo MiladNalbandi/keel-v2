@@ -26,7 +26,42 @@ class FlowConnectionApiTest : ApiTest() {
         put("/api/secrets/ANTHROPIC_API_KEY", mapOf("value" to "sk-ant-conn-test")).andExpect(status().isOk)
         val again = post("/api/projects/$pid/flows", mapOf("workflow_id" to "feature", "title" to "x", "connection" to "codex"))
             .andExpect(status().isConflict).json()
-        assertThat(again["hint"].asText()).contains("pick a connected one: Anthropic · ").doesNotContain("· .")
+        assertThat(again["hint"].asText()).contains("a connected one (Anthropic · ").doesNotContain("· .")
+    }
+
+    @Test
+    fun `#271 a start whose agents have no key is refused before the branch, naming the agents`() {
+        delete("/api/secrets/ANTHROPIC_API_KEY")
+        val (pid, root) = newProject("no-key-default")
+        put("/api/projects/$pid/settings", mapOf("default_model" to mapOf("provider" to "claude", "mode" to "api", "model" to "sonnet")))
+            .andExpect(status().isOk)
+        val err = post("/api/projects/$pid/flows", mapOf("workflow_id" to "feature", "title" to "Euro prices"))
+            .andExpect(status().isConflict).json()
+        assertThat(err["error"].asText()).contains("no API key for Anthropic")
+            .contains("explorer").contains("test-author").contains("implementer")
+        assertThat(err["hint"].asText()).contains("Settings › Models & keys").contains("another model")
+        // nothing was made or checked out, and the engine never saw the start
+        assertThat(git(root, "rev-parse", "--abbrev-ref", "HEAD").trim()).isEqualTo("main")
+        assertThat(git(root, "branch", "--list", "feat/*").trim()).isEmpty()
+        assertThat(engine.lastBody("/threads")?.get("title")?.asText()).isNotEqualTo("Euro prices")
+    }
+
+    @Test
+    fun `#271 a flow without agent steps starts without a key`() {
+        delete("/api/secrets/ANTHROPIC_API_KEY")
+        val checks = engine.featureTemplate + mapOf("id" to "checks-only", "name" to "checks-only (keel)",
+            "steps" to listOf(mapOf("id" to "v", "kind" to "code", "name" to "verify", "action" to "verify_fast", "phase" to "ship")),
+            "yaml" to "id: checks-only\nname: checks-only (keel)\nsteps: []\n")
+        engine.extraTemplates += checks
+        try {
+            val (pid, _) = newProject("no-key-no-agents")
+            put("/api/projects/$pid/settings", mapOf("default_model" to mapOf("provider" to "claude", "mode" to "api", "model" to "sonnet")))
+                .andExpect(status().isOk)
+            engine.nextThreadIds.add("t-no-agents")
+            post("/api/projects/$pid/flows", mapOf("workflow_id" to "checks-only", "title" to "Checks")).andExpect(status().isOk)
+        } finally {
+            engine.extraTemplates -= checks
+        }
     }
 
     @Test

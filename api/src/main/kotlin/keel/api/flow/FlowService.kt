@@ -78,9 +78,12 @@ val READ_ONLY_PHASES = setOf("review")
 /** The engine's StartThread (CONTRACT "Shared types"). */
 /** The agents of [start] that would run on the fake model, except [byOthers] (they call no model of keel's). */
 fun fakeAgents(start: StartThread, byOthers: Set<String> = emptySet()): List<String> =
+    flowAgents(start, byOthers).filter { (start.models[it] ?: start.models["default"])?.provider == "fake" }
+
+/** #271 the agents of the flow's steps and lanes that call a model of keel's ([byOthers]: the ones a session stands in for). */
+fun flowAgents(start: StartThread, byOthers: Set<String> = emptySet()): List<String> =
     start.workflow.steps.flatMap { st -> listOfNotNull(st.agent) + st.lanes.orEmpty().filter { it.kind == "agent" }.mapNotNull { it.sub } }
         .distinct().filter { it !in byOthers }
-        .filter { (start.models[it] ?: start.models["default"])?.provider == "fake" }
 
 /** The harness agents a connected session stands in for (engine runtime/sessions.py SESSION_AGENTS). */
 val SESSION_AGENTS = setOf("harness-planner", "harness-builder")
@@ -343,8 +346,10 @@ class FlowService(
         // #101 a start runs the workflow that was asked for: 0.19.0 harness mode's `engine` option is dropped
         val options = options?.minus("engine")
         var start = buildStart(pid, workflowId, title, acs, cap, model, connection, options)
-        // #267 a connection that is not set up is refused here, by name (the engine checks a session's)
-        start.connection?.let { conns.requireReady(it) }
+        // #267 a connection that is not set up is refused here, by name (the engine checks a session's); #271 before
+        // any branch is made, naming the agents that would call it; a flow without agent steps needs no key
+        val byOthers = if (options?.get("runner") == "session") SESSION_AGENTS else emptySet()
+        start.connection?.let { conns.requireReady(it, flowAgents(start, byOthers)) }
         // B7 a start that named no branch mode: ship and the other flows that finish the folder's branch continue it
         val mode = if (branch == DEFAULT_BRANCH) defaultBranch(workflowId, start.workflow.basedOn) else branch
         val root = Paths.get(start.root)
