@@ -27,6 +27,18 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from keel_engine.app import AgentSettings, McpServerSpec, ModelSpec
+
+
+class SessionModel(BaseModel):
+    """#335 KeelBot on the person's own connected session (chat/on_session.py): no API, no key."""
+    provider: Literal["session"]
+    mode: Literal["session"] = "session"
+    model: str = ""
+    session: str | None = None
+    effort: str | None = None
+
+
+ChatModel = ModelSpec | SessionModel
 from keel_engine import models
 from keel_engine.runtime.service import EngineError
 
@@ -39,7 +51,7 @@ class HelperCreate(BaseModel):
     project_id: str
     root: str
     mode: Literal["ask", "edit", "fix", "side"] = "ask"
-    model: ModelSpec | None = None
+    model: ChatModel | None = None
     title: str = ""
     thread_id: str | None = None
     flow: dict | None = None        # fix: the waiting flow's context (phase, phases_before ...) for the chat's phase
@@ -83,7 +95,7 @@ class HelperDone(BaseModel):
 
 class HelperPatch(BaseModel):
     title: str | None = None
-    model: ModelSpec | None = None
+    model: ChatModel | None = None
     folder: str | None = None           # v0.15.2 a folder id of the chat's project; "" takes the chat out of its folder
     mode: Literal["ask", "edit", "fix", "side"] | None = None   # 0.18.19 the same chat in another mode (helper.set_mode)
     thread_id: str | None = None        # 0.18.19 Fix: the flow that waits, and its context (the api sends both)
@@ -103,7 +115,7 @@ class HelperFolderPatch(BaseModel):
 class HelperTurn(BaseModel):
     """One message to KeelBot; the api adds the logins, the MCP servers and the project's flow (helper.py)."""
     text: str = Field(min_length=1, max_length=20_000)
-    model: ModelSpec | None = None
+    model: ChatModel | None = None
     keys: dict[str, str] | None = None
     mcp: list[McpServerSpec] = Field(default_factory=list)
     tools_allow: list[str] = Field(default_factory=list)
