@@ -204,7 +204,15 @@ def snapshot(root: str) -> dict[str, str]:
 
 
 def exclude_engine_files(root: str) -> None:
-    """keel's own state files never show up as changes: add them to .git/info/exclude (local, not committed)."""
+    """keel's own state files never show up as changes: add them to .git/info/exclude (local, not committed). Not for a
+    project whose keel files are in keel's storage (#246): they are not in the project, and keel adds no line."""
+    from .. import projects
+
+    try:
+        if projects.stored(projects.mode_of(root)):
+            return
+    except Exception:  # noqa: BLE001 - no answer: as before
+        pass
     exclude(root, list(ENGINE_FILES), "keel v2 engine files")
 
 

@@ -260,9 +260,13 @@ class ToolBox:
             hit = projects.of(self.root)
         except Exception:  # noqa: BLE001 - no answer: the project folder as before
             return None
+        root = os.path.normpath(os.path.abspath(self.root))
+        if hit is None and projects.default_mode() == "store":
+            whole = os.path.normpath(p if p.is_absolute() else os.path.join(root, p))
+            if whole == root + os.sep + ".keel" or whole.startswith(root + os.sep + ".keel" + os.sep):
+                return False            # keel cannot place it (not a project it knows): never a .keel in the folder
         if hit is None or not projects.stored(hit.mode) or hit.store is None:
             return None
-        root = os.path.normpath(os.path.abspath(self.root))
         whole = os.path.normpath(p if p.is_absolute() else os.path.join(root, p))
         if whole == root + os.sep + ".keel" or whole.startswith(root + os.sep + ".keel" + os.sep):
             rel = os.path.relpath(whole, root).replace(os.sep, "/")      # .keel/specs/../specs/x.md → .keel/specs/x.md

@@ -50,7 +50,7 @@ say what you found for each, even "nothing":
    disabled, skipped or weakened.
 
 You never edit a file. You may run the read-only checks the project defines (its lint or a syntax
-check from `.keel/config.yml` commands, a type check) when your phase lets you run commands: a
+check from the commands keel lists for the project, a type check) when your phase lets you run commands: a
 check that fails is evidence, name the command and the line it printed. Never run anything that
 writes, migrates or pushes.
 

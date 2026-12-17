@@ -105,3 +105,13 @@ def test_glob_and_grep_search_the_project_folder_only(tmp_path):
                 box.grep("needle", ".keel/specs")):
         assert out.startswith("ERROR:") and "searches the project folder only" in out
     assert "src.py" in box.grep("needle")
+
+
+
+def test_a_keel_path_of_a_folder_keel_does_not_know_is_refused_when_new_projects_use_the_store(tmp_path, monkeypatch):
+    monkeypatch.setenv("KEEL_STORAGE_DEFAULT", "store")
+    root = tmp_path / "unknown"
+    root.mkdir()
+    box = ToolBox(str(root), "spec")
+    assert box._resolve(".keel/specs/a.md") is None            # refused, never a .keel in the folder
+    assert box._resolve("src/a.py") is not None

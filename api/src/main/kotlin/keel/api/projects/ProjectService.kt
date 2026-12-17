@@ -285,7 +285,8 @@ class ProjectService(
         var id = base
         var n = 2
         while (find(id) != null) id = "$base-${n++}"
-        jdbc.update("INSERT INTO projects(id, name, root, created_at, hidden) VALUES (?, ?, ?, ?, 1)", id, name, root.toAbsolutePath().normalize().toString(), Time.now())
+        jdbc.update("INSERT INTO projects(id, name, root, created_at, hidden, storage) VALUES (?, ?, ?, ?, 1, ?)", id, name,
+            root.toAbsolutePath().normalize().toString(), Time.now(), firstStorage(root))   // #246 its mode, as register's
         return ProjectRow(id, name, root.toAbsolutePath().normalize().toString())
     }
 
@@ -340,7 +341,7 @@ class ProjectService(
     /**
      * #246 the storage mode a project gets once, when keel first sees it (never guessed again): legacy when the folder
      * has keel's files already (a .keel folder or link, or keel files in docs/: the repo layout), else the default for
-     * new projects (KEEL_STORAGE_DEFAULT, legacy until the default flips).
+     * new projects (KEEL_STORAGE_DEFAULT: store since phase 4e).
      */
     fun firstStorage(root: Path): String {
         val keel = root.resolve(".keel")
@@ -352,6 +353,9 @@ class ProjectService(
     /** #246 at start: the mode of every project known before (storage NULL), once. */
     @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent::class)
     fun fillStorageAtStart() {
+        if (props.storageDefault.trim() !in setOf(LEGACY, STORE)) {
+            log.warn("KEEL_STORAGE_DEFAULT is \"{}\": not legacy or store, so new projects get legacy", props.storageDefault)
+        }
         runCatching { fillStorage() }
             .onSuccess { if (it > 0) log.info("storage mode set for {} project(s) known before #246", it) }
             .onFailure { log.warn("could not set the storage mode of older projects: {}", it.message) }
@@ -370,9 +374,19 @@ class ProjectService(
     }
 
     /** #246 the project's storage mode as stored (a row that names none, or an unknown one, is legacy). */
-    fun storageOf(pid: String): String =
-        jdbc.query("SELECT storage FROM projects WHERE id = ?", { rs, _ -> rs.getString(1) }, pid).firstOrNull()
-            ?.trim()?.takeIf { it in STORAGE_MODES } ?: LEGACY
+    fun storageOf(pid: String): String {
+        val row = jdbc.query("SELECT storage, root FROM projects WHERE id = ?", { rs, _ -> rs.getString(1) to rs.getString(2) }, pid)
+            .firstOrNull() ?: return LEGACY
+        row.first?.trim()?.takeIf { it in STORAGE_MODES }?.let { return it }
+        // a project that was parked or not mounted at start (storage NULL) gets its mode once its folder is back
+        val root = runCatching { Paths.get(row.second) }.getOrNull()
+        if (row.first == null && root != null && Files.isDirectory(root)) {
+            jdbc.update("UPDATE projects SET storage = ? WHERE id = ? AND storage IS NULL", firstStorage(root), pid)
+            return jdbc.query("SELECT storage FROM projects WHERE id = ?", { rs, _ -> rs.getString(1) }, pid).firstOrNull()
+                ?.trim()?.takeIf { it in STORAGE_MODES } ?: LEGACY
+        }
+        return LEGACY
+    }
 
     /**
      * #246 where keel puts the flow worktrees of project [pid] (engine tools/worktrees.py base): <root>/.keel/worktrees

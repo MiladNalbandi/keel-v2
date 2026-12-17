@@ -68,7 +68,8 @@ The [README](../README.md) is the short version. This page has the details.
   amendment that changed nothing never loops: you get **build another criterion first**, **skip this one for now**,
   **edit the spec** or **stop**.
 - **Several flows at once**: while a flow runs in the project folder, the next one runs in a worktree of its own
-  (a copy of the project on its own branch, under `.keel/worktrees/`), so neither touches the other's files. Press
+  (a copy of the project on its own branch, in keel's worktrees folder: `~/.keel2/<KEEL_NAME>/worktrees/`, or
+  `.keel/worktrees/` for a project that keeps keel's files in its folder), so neither touches the other's files. Press
   **Start** on three tasks, or **Start another flow** on the Flow page. The Flow page then shows a board: each flow,
   the files two flows both change, the branches that will not merge cleanly, and an order to merge them in. The
   Inbox groups their gates by flow. On top of the Flow page, a tab for each flow that runs or waits switches between
@@ -554,7 +555,8 @@ real secrets out of the folders agents work in.
 - **Your lists** (`.keel/config.yml`): protected files, generated files, build output, shell commands, `mcp.allow`,
   the big-file limit (`read_guard_max_lines`, default 2000 lines; 0 = off), the push gate, architecture boundaries.
   The page edits them in place; only the `guards`, `mcp`, `rules` and `boundaries` parts are rewritten.
-- **Rule packs**: your own rules, one YAML file each in `.keel/rules/`, shared with the team through git. **Library**
+- **Rule packs**: your own rules, one YAML file each in `.keel/rules/` (in keel's storage; shared with the team through
+  git when the project keeps config and rules in the repo, see "Where keel keeps its files"). **Library**
   installs one (strict secrets, no new dependencies, migrations only in a flow, frontend can't touch the API, Spring,
   Node, Python); **New rule** writes one with a form or as YAML; **Check and try it** says which of the project's recent
   tool calls it would have refused. Export and Import move a pack between projects. The Marketplace has rule packs too.
@@ -1556,10 +1558,34 @@ Settings (environment): `PORT` (default 8080; a busy port moves to the next free
 
 ## Where keel keeps its files (layouts)
 
+**Nothing in your project** (since 0.47, issue #246). keel keeps a new project's files (config, rules, specs,
+knowledge, decisions, flow state, KeelBot's chats) in its own storage, one folder per project:
+`<data>/projects/<project id>/` (native: `~/.keel2/<KEEL_NAME>/data/projects/<id>/`; Docker: in keel's volume). It
+writes no `.keel` folder, no `.codegraph` folder and no `.git/info/exclude` line into the project; the only changes in
+your project are the commits of the work you asked for. Flow worktrees go to keel's own folder on your computer
+(`~/.keel2/<KEEL_NAME>/worktrees/<project id>/`, `$KEEL_WORKTREES` for test commands and compose files), not to
+`.keel/worktrees/`. This guide still names keel's files by their old names (`.keel/config.yml`, `.keel/rules/`,
+`.keel/specs/`): keel, the Wiki, the Rules page and the MCP tools use those names, and keel finds them in its storage.
+Agents get the real path in their prompts; they may change specs and knowledge (`docs/` part of the storage) but never
+see config and rules (`private/` part).
+
+- **A project that has keel files already** (a `.keel` folder or link, or keel files in `docs/`) keeps them where they
+  are and works as before. keel asks once in the Inbox: **Move keel's files out of <project>?** "move" copies them into
+  its storage and keeps the old `.keel`; a second question asks before it deletes it (only the link for a `.keel`
+  link; never while old flow worktrees are in `.keel/worktrees`). "deny" is remembered; the same **Move** is in
+  Settings › General › Where these are saved. A project whose keel files are committed in `docs/` is not offered it.
+- **Config and rules in git for your team**: Settings › General › Where these are saved › **Keep config and rules in
+  the repo**. keel writes `.keel/config.yml` and `.keel/rules/` into the project (a copy the repo has already wins),
+  reads them from there and does not hide them from git, so you commit them. Everything else stays in keel's storage.
+  Off copies them back and asks in the Inbox before deleting them from the project (a file that changed since stays).
+- **The old way for every new project**: start keel with `KEEL_STORAGE_DEFAULT=legacy` (`KEEL_STORAGE_DEFAULT=legacy
+  keel2 start`); new projects then get a `.keel` folder as before. Projects keel knows keep their mode.
+
+The rest of this section is about projects that keep keel's files in the project (the `.keel` folder or `docs/`).
 keel reads keel v1's `layout:` from `.keel/config.yml`: `repo` (specs in `docs/specs` or `specs`, `docs/knowledge`,
 `docs/adr`, `docs/RUNNING.md`, committed with your code), `keel` (all of it in `.keel/`, which keel hides from git in
 `.git/info/exclude`) or `external` (`.keel` is a link to a folder outside the repo; add that folder too:
-`keel2 add <folder>`). A new project gets `keel`. A project that has keel files in `docs/` keeps them there. A project
+`keel2 add <folder>`). A new project in that mode gets `keel`. A project that has keel files in `docs/` keeps them there. A project
 with both `.keel/specs` and `docs/specs` shows both in the Wiki and in Code › keel files. KeelBot's exported chats go to
 `.keel/chats/`.
 

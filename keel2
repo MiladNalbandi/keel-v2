@@ -636,6 +636,8 @@ cmd_start() {
   mkdir -p "$wt_home"
   check_shared "$wt_home"
   args+=(-v "$wt_home:$wt_home" -e KEEL_WORKTREES="$wt_home")
+  # #246 a new project keeps keel's files in keel's own storage (nothing in the project); legacy: its own .keel/ as before
+  args+=(-e KEEL_STORAGE_DEFAULT="${KEEL_STORAGE_DEFAULT:-store}")
   # 0.18.17 worktrees and submodules: their repository's git dir, at the same path, unless a folder mounted at the
   # same path holds it already (in the /workspace mode the main project is not at its own path, so it does not count)
   local same=() gd m inside
@@ -2818,7 +2820,7 @@ native_start() {  # native_start <project> <tarball or ""> <source checkout or "
   KEEL_APP="$ND/current" KEEL_DATA="$ND/data" KEEL_WORKSPACE="$project" KEEL_PROJECT_NAME="$(basename "$project")" KEEL_HOST_WORKSPACE="$project" \
     KEEL_FOLDERS="$folders" KEEL_PORT="$port" KEEL_ENGINE_PORT="$eport" KEEL_BACK_PORT="$bport" KEEL_NPM="$ND/npm" \
     KEEL_INTERNAL_TOKEN_FILE="$ND/run/token" KEEL_HIDE="$ND/run:$ND/logs" KEEL2_HOME="${KEEL2_HOME:-$HOME/.keel2}" \
-    KEEL_WORKTREES="$ND/worktrees" \
+    KEEL_WORKTREES="$ND/worktrees" KEEL_STORAGE_DEFAULT="${KEEL_STORAGE_DEFAULT:-store}" \
     KEEL_PLUGINS="${NATIVE_PLUGINS:-${KEEL_PLUGINS:-on}}" KEEL_BIND="$bind" KEEL_NAME="$NAME" KEEL2_PATH="$(self_path)" \
     KEEL_HOST_NAME="$(own_name)" nohup env -u KEEL_INTERNAL_TOKEN "$ND/current/keel-native-start" >> "$ND/logs/keel.log" 2>&1 < /dev/null &
   echo $! > "$ND/run/keel.pid"

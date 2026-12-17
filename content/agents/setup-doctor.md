@@ -31,7 +31,7 @@ When keel can apply the fix with shell commands run in the project folder (start
 docker compose up -d db
 ```
 
-When the rung's own command is wrong (the tools live only in a container, it runs in the wrong folder, it needs other options), do not only run the corrected command: name it in one `keel-config` block, one `commands.<key>: <command>` line per rung (each failing rung tells its key). keel writes it to `.keel/config.yml`, so the ladder and every flow run the corrected command from then on:
+When the rung's own command is wrong (the tools live only in a container, it runs in the wrong folder, it needs other options), do not only run the corrected command: name it in one `keel-config` block, one `commands.<key>: <command>` line per rung (each failing rung tells its key). keel writes it into the project's config (in keel's storage, or `.keel/config.yml`), so the ladder and every flow run the corrected command from then on:
 
 ```keel-config
 commands.api_test_module: docker compose exec -T app vendor/bin/phpunit

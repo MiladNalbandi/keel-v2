@@ -107,7 +107,9 @@ if [ -n "$id" ]; then
     sleep 2
   done
   [ "$s" = waiting ] && ok "a flow on the fake model reached its first gate" || bad "the flow is $s, not waiting at its gate"
-  ls "$repo/.keel/specs"/*.md > /dev/null 2>&1 && ok "it wrote its spec into the project" || bad "no spec in the project"
+  # #246 a new project keeps keel's files in keel's storage: the spec is there, and the project has no .keel
+  ls "$data/projects/$id/docs/specs"/*.md > /dev/null 2>&1 && ok "it wrote its spec into keel's storage" || bad "no spec in keel's storage"
+  [ ! -e "$repo/.keel" ] && ok "nothing of keel's in the project" || bad "keel made $repo/.keel"
 else
   bad "no project: $pj"
 fi
