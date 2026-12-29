@@ -9,7 +9,7 @@ import socket
 import httpx
 import pytest
 
-from keel_engine import mcp_server
+from keel_engine import mcp_more, mcp_server
 from inbox_fake import FakeInbox
 from test_mcp import StubApi, call
 
@@ -83,6 +83,16 @@ def no_dns(monkeypatch):
 
 def server(api: Api):
     return mcp_server.build_server(level="admin", api=mcp_server.KeelApi("http://keel.test", transport=httpx.MockTransport(api)))
+
+
+@pytest.mark.parametrize("version,expected", [(None, "no stored version of"), (2, "no stored version 2 of")])
+def test_restore_and_precheck_keep_the_document_path(version, expected):
+    api = mcp_server.KeelApi("http://keel.test", transport=httpx.MockTransport(Api()))
+    path = "specs/two  spaces.md"
+    with pytest.raises(mcp_server.ApiError) as error:
+        mcp_more.restore_doc(api, path, version)
+    assert str(error.value).startswith(f"{expected} {path}.")
+    assert mcp_more.restore_doc_precheck(api, path, version) == str(error.value)
 
 
 def token_of(text: str) -> str:
