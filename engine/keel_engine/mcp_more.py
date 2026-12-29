@@ -528,12 +528,17 @@ def edit_gate(api: KeelApi, notes: str, project: str | None = None) -> str:
     return approve_gate(api, "reject", project, notes)
 
 
+def _missing_doc_version(path: str, version: int | None) -> str:
+    number = "" if version is None else f" {version}"
+    return f"no stored version{number} of {path}. keel_specs with history=true lists them."
+
+
 def restore_doc(api: KeelApi, path: str, version: int | None = None, project: str | None = None) -> str:
     p = _project(api, project)
     vs = [v for v in api.get(f"/projects/{p['id']}/docs/history/versions", path=path) or [] if not v.get("deleted")]
     pick = next((v for v in vs if version is None or int(v.get("version")) == int(version)), None)
     if not pick:
-        raise ApiError(f"no stored version {version or ''} of {path}. keel_specs with history=true lists them.")
+        raise ApiError(_missing_doc_version(path, version))
     r = api.post(f"/projects/{p['id']}/docs/history/restore", {"version_id": pick["id"]}) or {}
     return f"{path} is back as it was in version {pick['version']} (now version {r.get('version')})."
 
@@ -546,7 +551,7 @@ def restore_doc_precheck(api: KeelApi, path: str, version: int | None = None, pr
     vs = [v for v in api.get(f"/projects/{p['id']}/docs/history/versions", path=path) or [] if not v.get("deleted")]
     if any(version is None or int(v.get("version")) == int(version) for v in vs):
         return None
-    return f"no stored version {version or ''} of {path}. keel_specs with history=true lists them.".replace("  ", " ")
+    return _missing_doc_version(path, version)
 
 
 def stop_flow(api: KeelApi, project: str | None = None, thread_id: str | None = None) -> str:

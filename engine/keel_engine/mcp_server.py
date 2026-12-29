@@ -1796,9 +1796,9 @@ def build_server(write: bool = False, api: KeelApi | None = None, level: str | N
     @reg(rw)
     async def keel_task_create(title: str, description: str = "", type: Literal["task", "bug", "story"] = "task",
                                ticket: str | None = None, project: str | None = None, ctx: Context | None = None) -> str:
-        """0.34 a task on the project's Tasks page (the Tasks plugin): a title, what should change, its type, and
-        optionally its ticket key (ABC-123 or #12). It starts nothing: start a flow for it, or give it to an org with
-        keel_task_hand_to_org."""
+        """0.34 Create a task on the project's Tasks page (Tasks plugin). Give a title and describe what should change.
+        The type can be "task" (default), "bug" or "story". The ticket key (ABC-123 or #12) is optional.
+        Creating a task does not start a flow. Start one separately or use the Org plugin to give the task to an org."""
         return await act(ctx, "keel_task_create", f"make the task {title!r}", _task_create, api, title, description, type,
                          ticket, project)
 
